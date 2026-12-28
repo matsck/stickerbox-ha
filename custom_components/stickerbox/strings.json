@@ -1,0 +1,14 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Stickerbox",
+        "description": "Lets Stickerbox reach its label printer through Home Assistant's Bluetooth (an ESPHome Bluetooth proxy or this machine's adapter). Stickerbox needs a long-lived access token of an administrator to use it."
+      }
+    },
+    "abort": {
+      "already_configured": "Stickerbox is already set up.",
+      "single_instance_allowed": "Stickerbox is already set up."
+    }
+  }
+}

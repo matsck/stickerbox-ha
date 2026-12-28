@@ -1,0 +1,229 @@
+"""supvan-cups through the real integration in a test Home Assistant.
+
+The Rust side (supvan-cli, supvan-printer-app) connects to Home Assistant's
+websocket API on a real local port and reaches the fake printer through the
+bridge, exactly as on a real system with an ESPHome proxy in between.
+
+Needs the binaries: SUPVAN_CLI (supvan-cli) and SUPVAN_BIN
+(supvan-printer-app), both built with the `ha` feature; the printer service
+test also needs STICKERBOX_APP (Stickerbox's app/ folder, for its IPP client
+and raster encoder). Tests whose binaries aren't given are skipped.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import re
+import sys
+import tempfile
+import time
+import urllib.request
+
+import pytest
+
+from homeassistant.core import HomeAssistant
+
+from .conftest import ADDRESS, FakePrinter
+
+# A real local port for the Rust programs (Home Assistant's test plugin
+# blocks sockets unless a test asks for them).
+pytestmark = pytest.mark.usefixtures("socket_enabled")
+
+CLI = os.environ.get("SUPVAN_CLI")
+SUP = os.environ.get("SUPVAN_BIN")
+APP = os.environ.get("STICKERBOX_APP")
+
+
+async def ha_url(hass: HomeAssistant, aiohttp_client) -> str:
+    client = await aiohttp_client(hass.http.app)
+    return f"http://127.0.0.1:{client.server.port}"
+
+
+async def run(*args: str, env: dict[str, str], timeout: float = 60) -> tuple[int, str]:
+    proc = await asyncio.create_subprocess_exec(
+        *args, env=env, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT
+    )
+    out, _ = await asyncio.wait_for(proc.communicate(), timeout)
+    return proc.returncode, out.decode(errors="replace")
+
+
+@pytest.mark.skipif(not CLI, reason="SUPVAN_CLI not set")
+async def test_cli_probes_and_prints_through_home_assistant(
+    hass, setup_stickerbox, aiohttp_client, hass_access_token, printer: FakePrinter
+) -> None:
+    env = dict(os.environ, SUPVAN_HA_URL=await ha_url(hass, aiohttp_client),
+               SUPVAN_HA_TOKEN=hass_access_token, RUST_LOG="info")
+    code, out = await run(CLI, "probe", f"ha://{ADDRESS}", env=env)
+    assert code == 0, out
+    assert "linked to A4:93:40:8B:97:E1 through Home Assistant" in out, out
+
+    code, out = await run(CLI, "test-print", f"ha://{ADDRESS}", env=env)
+    assert code == 0, out
+    assert printer.labels >= 1, out
+    data = printer.data_writes()
+    assert data and len(data[0]) == 128 and data[0][6:8] == b"\xaa\xbb", "compressed print data went through"
+    await hass.async_block_till_done()
+    assert printer.disconnect_calls >= 2, "each run let go of the printer"
+
+
+@pytest.mark.skipif(not CLI, reason="SUPVAN_CLI not set")
+async def test_cli_wrong_token(hass, setup_stickerbox, aiohttp_client) -> None:
+    env = dict(os.environ, SUPVAN_HA_URL=await ha_url(hass, aiohttp_client), SUPVAN_HA_TOKEN="nope")
+    code, out = await run(CLI, "probe", f"ha://{ADDRESS}", env=env)
+    assert code != 0 and "refused the access token" in out, out
+
+
+def _get(url: str) -> bytes:
+    with urllib.request.urlopen(url, timeout=3) as resp:  # noqa: S310 - local test server
+        return resp.read()
+
+
+async def _until(check, timeout: float, what: str):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        try:
+            result = await asyncio.get_running_loop().run_in_executor(None, check)
+        except OSError:
+            result = None
+        if result:
+            return result
+        await asyncio.sleep(0.25)
+    raise AssertionError(f"timed out waiting for {what}")
+
+
+@pytest.mark.skipif(not (SUP and APP), reason="SUPVAN_BIN or STICKERBOX_APP not set")
+async def test_printer_service_prints_and_lets_go(
+    hass, setup_stickerbox, aiohttp_client, hass_access_token, printer: FakePrinter, ble_world
+) -> None:
+    sys.path.insert(0, APP)
+    import ipp  # noqa: PLC0415 - Stickerbox's own modules
+    import raster  # noqa: PLC0415
+
+    state = tempfile.mkdtemp(prefix="sb-ha-e2e-")
+    log_path = os.path.join(state, "supvan.log")
+    env = dict(
+        os.environ,
+        SUPVAN_TRANSPORT="ha",
+        SUPVAN_HA_URL=await ha_url(hass, aiohttp_client),
+        SUPVAN_HA_TOKEN=hass_access_token,
+        SUPVAN_HA_IDLE="2",
+        SUPVAN_HOST="127.0.0.1",
+        SUPVAN_PORT="18731",
+        SUPVAN_INFO_PORT="18732",
+        XDG_STATE_HOME=state,
+        IPP_PRINTER_APP_POLL_SECS="1",
+        IPP_PRINTER_APP_RETRY_MS="300",
+        RUST_LOG="info",
+    )
+    log = open(log_path, "w")
+    proc = await asyncio.create_subprocess_exec(SUP, cwd=state, env=env, stdout=log, stderr=log)
+    try:
+        page = await _until(
+            lambda: re.search(rb"/ipp/print/([a-z0-9_]+)", _get("http://127.0.0.1:18731/")),
+            30,
+            "the printer to be registered",
+        )
+        uri = f"ipp://127.0.0.1:18731/ipp/print/{page.group(1).decode()}"
+
+        def status() -> dict:
+            printers = json.loads(_get("http://127.0.0.1:18732/status.json"))["printers"]
+            return next(iter(printers.values()), {})
+
+        # A first check at start, then the link is let go after 2 s idle.
+        await _until(lambda: status().get("online"), 30, "the first check")
+        await _until(lambda: printer.disconnect_calls >= 1, 20, "the idle link to be released")
+        await _until(lambda: status().get("parked"), 10, "the details to show as last known")
+
+        # The 1-second status polls leave the printer alone meanwhile.
+        connects = ble_world.connects
+        await asyncio.sleep(4)
+        assert ble_world.connects == connects, "no reconnect for status checks"
+
+        # A print links again, prints, and the link goes after 2 s idle.
+        doc = raster.pwg_document([raster.test_pattern("40x30", 0)])
+        job = await asyncio.get_running_loop().run_in_executor(None, ipp.print_job, uri, doc, "e2e")
+        await _until(
+            lambda: ipp.get_job(uri, job).get("state") in ("completed", "aborted", "canceled"),
+            60,
+            "the job to finish",
+        )
+        assert ipp.get_job(uri, job).get("state") == "completed", open(log_path).read()[-3000:]
+        assert printer.labels == 1
+        assert ble_world.connects == connects + 1
+        await _until(lambda: printer.disconnect_calls >= 2, 20, "the link to be released again")
+    finally:
+        proc.terminate()
+        await proc.wait()
+        log.close()
+        print(open(log_path).read()[-4000:])
+
+
+@pytest.mark.skipif(not (SUP and APP), reason="SUPVAN_BIN or STICKERBOX_APP not set")
+async def test_printer_off_at_start_prints_once_it_is_on(
+    hass, setup_stickerbox, aiohttp_client, hass_access_token, printer: FakePrinter, ble_world
+) -> None:
+    """Registered earlier, off when the service starts, switched on later."""
+    sys.path.insert(0, APP)
+    import ipp  # noqa: PLC0415
+    import raster  # noqa: PLC0415
+
+    state = tempfile.mkdtemp(prefix="sb-ha-e2e-off-")
+    log_path = os.path.join(state, "supvan.log")
+    env = dict(
+        os.environ,
+        SUPVAN_TRANSPORT="ha",
+        SUPVAN_HA_URL=await ha_url(hass, aiohttp_client),
+        SUPVAN_HA_TOKEN=hass_access_token,
+        SUPVAN_HA_IDLE="2",
+        SUPVAN_HOST="127.0.0.1",
+        SUPVAN_PORT="18741",
+        SUPVAN_INFO_PORT="18742",
+        XDG_STATE_HOME=state,
+        IPP_PRINTER_APP_POLL_SECS="1",
+        IPP_PRINTER_APP_RETRY_MS="300",
+        RUST_LOG="info",
+    )
+    log = open(log_path, "w")
+
+    async def start():
+        return await asyncio.create_subprocess_exec(SUP, cwd=state, env=env, stdout=log, stderr=log)
+
+    def registered():
+        return re.search(rb"/ipp/print/([a-z0-9_]+)", _get("http://127.0.0.1:18741/"))
+
+    proc = await start()
+    try:
+        # First run: the printer is on and gets registered.
+        page = await _until(registered, 30, "the printer to be registered")
+        uri = f"ipp://127.0.0.1:18741/ipp/print/{page.group(1).decode()}"
+        proc.terminate()
+        await proc.wait()
+
+        # Second run: the printer is off, Home Assistant doesn't list it.
+        everything = list(ble_world.seen)
+        ble_world.seen[:] = [s for s in everything if s.address.upper() != ADDRESS]
+        ble_world.reachable.discard(ADDRESS)
+        proc = await start()
+        await _until(registered, 30, "the registration to come back from the state file")
+        await asyncio.sleep(2)
+
+        # Switched on: a print finds it through Home Assistant again.
+        ble_world.seen[:] = everything
+        ble_world.reachable.add(ADDRESS)
+        doc = raster.pwg_document([raster.test_pattern("40x30", 0)])
+        job = await asyncio.get_running_loop().run_in_executor(None, ipp.print_job, uri, doc, "after power-on")
+        await _until(
+            lambda: ipp.get_job(uri, job).get("state") in ("completed", "aborted", "canceled"),
+            90,
+            "the job to finish",
+        )
+        assert ipp.get_job(uri, job).get("state") == "completed", open(log_path).read()[-3000:]
+        assert printer.labels == 1
+        assert "is back, through Home Assistant" in open(log_path).read()
+    finally:
+        proc.terminate()
+        await proc.wait()
+        log.close()
+        print(open(log_path).read()[-4000:])
