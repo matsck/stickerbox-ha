@@ -170,6 +170,23 @@ async def test_printer_service_prints_and_lets_go(
         assert printer.buf_fulls == 3
         assert "counter shows 0 of 1" in text
         assert "letting the new link settle for 1s" in text
+
+        # Dropped twice in a row: not reported printed, not retried forever.
+        printer.drop_next = 2
+        before = printer.buf_fulls
+        job = await asyncio.get_running_loop().run_in_executor(None, ipp.print_job, uri, doc, "stuck")
+        await _until(
+            lambda: ipp.get_job(uri, job).get("state") in ("completed", "aborted", "canceled"),
+            60,
+            "the stuck job to end",
+        )
+        ended = ipp.get_job(uri, job)
+        assert ended.get("state") == "aborted"
+        assert ended.get("message", "").startswith("the printer didn't confirm 1 of 1 label(s), twice in a row"), ended
+        assert printer.buf_fulls == before + 2, "tried twice, then stopped"
+        assert printer.labels == 2
+        text = open(log_path).read()
+        assert "twice in a row: check the printer" in text, text[-3000:]
         assert "closed: " in text, "the link summary is logged"
     finally:
         proc.terminate()
