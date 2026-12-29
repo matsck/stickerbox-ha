@@ -82,6 +82,10 @@ class FakePrinter:
         self.last_activity = 0.0
         self.count = 7
         self.labels = 0
+        self.buf_fulls = 0
+        # Labels to give up on without feeding or counting them (the
+        # printer still lowers its printing flag afterwards).
+        self.drop_next = 0
         self.extra_notify: bytes | None = None
 
     async def start_notify(self, char, callback) -> None:
@@ -104,8 +108,12 @@ class FakePrinter:
         if cmd == CMD_START_PRINT:
             self.printing, self.last_activity = True, now
         elif cmd == CMD_BUF_FULL:
-            self.count += 1
-            self.labels += 1
+            self.buf_fulls += 1
+            if self.drop_next > 0:
+                self.drop_next -= 1
+            else:
+                self.count += 1
+                self.labels += 1
             self.last_activity = now
         elif cmd == CMD_STOP_PRINT:
             self.printing = False

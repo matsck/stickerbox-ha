@@ -1,5 +1,11 @@
 # Stickerbox for Home Assistant
 
+> [!WARNING]
+> **Under development.** This integration is experimental and changes often.
+> It has been tested with one printer and one Bluetooth proxy so far. Expect
+> rough edges: labels can come out late or need a reprint while the
+> Bluetooth path is being tuned. Don't rely on it for anything important yet.
+
 Home Assistant integration for [Stickerbox](https://github.com/matsck/stickerbox),
 the self-hosted label printing server for Supvan / Katasymbol T50 printers.
 
@@ -38,8 +44,9 @@ The proxy must allow active connections (ESPHome `bluetooth_proxy:` with
 
 ## Tested with
 
-- One Katasymbol T50M Pro, Home Assistant OS, an ESPHome Bluetooth proxy
-  (being tested now)
+- One Katasymbol T50M Pro, Home Assistant OS, one ESPHome Bluetooth proxy
+  (an Everything Presence Lite): printing works; occasional stalls are being
+  looked into
 - Automated tests against Home Assistant 2026.2 and 2026.10, including an
   end-to-end test with Stickerbox's printer service and a simulated printer
 

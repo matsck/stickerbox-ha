@@ -24,6 +24,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+import time
 from typing import Any
 
 import voluptuous as vol
@@ -46,7 +47,11 @@ PIECE_GAP = 0.01
 # Longest write request and notification passed through, in bytes.
 MAX_DATA = 1024
 WRITE_TIMEOUT = 15
-CONNECT_TIMEOUT = 60
+# Below supvan-cups' own 60 s, so our error (with its reason) reaches it
+# before it gives up waiting.
+CONNECT_TIMEOUT = 45
+# A write or connect slower than this is logged as a warning: the link stalled.
+SLOW = 1.0
 
 _MAC = re.compile(r"^[0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2}){5}$")
 _OUI = re.compile(r"^[0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2}){0,5}$")
@@ -94,6 +99,7 @@ class Link:
     @callback
     def on_notify(self, _char: Any, data: bytearray) -> None:
         if 0 < len(data) <= MAX_DATA:
+            _LOGGER.debug("%s: reply %s", self.address, bytes(data[:16]).hex())
             self.send_event({"notify": bytes(data).hex()})
 
     @callback
@@ -213,6 +219,7 @@ async def ws_connect(hass: HomeAssistant, connection, msg: dict[str, Any]) -> No
     connection.subscriptions[msg_id] = link.unsubscribe
     link.task = asyncio.current_task()
 
+    started = time.monotonic()
     try:
         async with asyncio.timeout(CONNECT_TIMEOUT):
             client = await establish_connection(
@@ -265,7 +272,10 @@ async def ws_connect(hass: HomeAssistant, connection, msg: dict[str, Any]) -> No
     if link.closed:
         return
     link.write_char = write
-    _LOGGER.debug("Linked to %s (service %s, mtu %s)", address, service_uuid, client.mtu_size)
+    took = time.monotonic() - started
+    (_LOGGER.warning if took > 10 else _LOGGER.debug)(
+        "Linked to %s in %.1f s (service %s, mtu %s)", address, took, service_uuid, client.mtu_size
+    )
     connection.send_result(msg_id, {"service": service_uuid, "mtu": client.mtu_size})
 
 
@@ -285,9 +295,11 @@ async def ws_write(hass: HomeAssistant, connection, msg: dict[str, Any]) -> None
         connection.send_error(msg["id"], "not_connected", "That printer link is not open")
         return
     data = bytes.fromhex(msg["data"])
+    queued = time.monotonic()
     try:
         # One link's writes run one after another, in the order they came.
         async with link.lock, asyncio.timeout(WRITE_TIMEOUT):
+            started = time.monotonic()
             client = link.client
             if client is None:
                 raise BleakError("disconnected")
@@ -299,4 +311,13 @@ async def ws_write(hass: HomeAssistant, connection, msg: dict[str, Any]) -> None
     except (BleakError, TimeoutError, OSError) as err:
         connection.send_error(msg["id"], "write_failed", f"Writing to {link.address} failed: {err}")
         return
+    done = time.monotonic()
+    waited, wrote = started - queued, done - started
+    (_LOGGER.warning if wrote > SLOW else _LOGGER.debug)(
+        "%s: wrote %d bytes in %.0f ms (waited %.0f ms for earlier writes)",
+        link.address,
+        len(data),
+        wrote * 1000,
+        waited * 1000,
+    )
     connection.send_result(msg["id"])

@@ -109,6 +109,7 @@ async def test_printer_service_prints_and_lets_go(
         SUPVAN_HA_URL=await ha_url(hass, aiohttp_client),
         SUPVAN_HA_TOKEN=hass_access_token,
         SUPVAN_HA_IDLE="2",
+        SUPVAN_HA_SETTLE="1",
         SUPVAN_HOST="127.0.0.1",
         SUPVAN_PORT="18731",
         SUPVAN_INFO_PORT="18732",
@@ -153,6 +154,23 @@ async def test_printer_service_prints_and_lets_go(
         assert printer.labels == 1
         assert ble_world.connects == connects + 1
         await _until(lambda: printer.disconnect_calls >= 2, 20, "the link to be released again")
+
+        # A label the printer gives up on (not fed, not counted, flag drops
+        # anyway) is printed again, not reported as printed.
+        printer.drop_next = 1
+        job = await asyncio.get_running_loop().run_in_executor(None, ipp.print_job, uri, doc, "dropped")
+        await _until(
+            lambda: ipp.get_job(uri, job).get("state") in ("completed", "aborted", "canceled"),
+            60,
+            "the dropped job to finish",
+        )
+        text = open(log_path).read()
+        assert ipp.get_job(uri, job).get("state") == "completed", text[-3000:]
+        assert printer.labels == 2, "the dropped label came out on the second try"
+        assert printer.buf_fulls == 3
+        assert "counter shows 0 of 1" in text
+        assert "letting the new link settle for 1s" in text
+        assert "closed: " in text, "the link summary is logged"
     finally:
         proc.terminate()
         await proc.wait()
@@ -177,6 +195,7 @@ async def test_printer_off_at_start_prints_once_it_is_on(
         SUPVAN_HA_URL=await ha_url(hass, aiohttp_client),
         SUPVAN_HA_TOKEN=hass_access_token,
         SUPVAN_HA_IDLE="2",
+        SUPVAN_HA_SETTLE="0",
         SUPVAN_HOST="127.0.0.1",
         SUPVAN_PORT="18741",
         SUPVAN_INFO_PORT="18742",
