@@ -51,6 +51,11 @@ You can also do step 4 later from the integration's options, or paste the
 key into Stickerbox yourself (options → *Show the bridge key*, then in
 Stickerbox: Settings → Home Assistant → *Set up by hand*).
 
+**Stickerbox as a Home Assistant app** (experimental): if the Stickerbox app
+runs on this Home Assistant, skip steps 1, 3 and 4. After step 2, Home
+Assistant shows Stickerbox as discovered under Settings → Devices &
+services; confirming it connects the app and hands it the bridge key.
+
 The proxy must allow active connections (ESPHome `bluetooth_proxy:` with
 `active: true`, the default).
 

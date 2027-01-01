@@ -9,6 +9,10 @@
           "api_key": "Stickerbox key"
         }
       },
+      "hassio_confirm": {
+        "title": "Connect the Stickerbox app",
+        "description": "The Stickerbox app is running on this Home Assistant. Connect it?\n\nIt reaches the label printer through Home Assistant's Bluetooth: an ESPHome Bluetooth proxy near the printer, or this machine's adapter. For that, this integration gives the app a bridge key, which lets it reach **Supvan label printers only** and gives **no other access** to Home Assistant. You can turn it off at any time in the integration's options.\n\n{error}"
+      },
       "bridge": {
         "title": "Print through Home Assistant's Bluetooth?",
         "description": "Stickerbox can reach its printer through Home Assistant's Bluetooth: an ESPHome Bluetooth proxy near the printer, or this machine's adapter.\n\n**If you turn this on**, this integration sends Stickerbox a bridge key. The key lets Stickerbox use Home Assistant's Bluetooth to reach **Supvan label printers only**. It gives **no other access** to Home Assistant: no devices, no data, no settings. Whoever controls the Stickerbox server could use it to reach label printers near your proxies.\n\nYou can turn it off at any time (the integration's options, or Stickerbox's settings). Leave it off if Stickerbox's server has Bluetooth near the printer itself.\n\n{error}",
@@ -40,13 +44,15 @@
       "not_stickerbox": "Something answered at that address, but not Stickerbox (or a Stickerbox too old for this).",
       "invalid_url": "Not a valid address. Use the address you open Stickerbox with in the browser.",
       "ha_url_http": "Use Home Assistant's address on your network that starts with http (https isn't supported yet).",
-      "hand_over_failed": "Stickerbox didn't take the bridge key."
+      "hand_over_failed": "Stickerbox didn't take the bridge key.",
+      "ha_needs_http": "Home Assistant only answers https (ssl_certificate in its http settings). The Bluetooth bridge needs http for now."
     },
     "abort": {
       "already_configured": "Stickerbox is already set up.",
       "single_instance_allowed": "Stickerbox is already set up.",
       "reauth_successful": "Stickerbox is connected again.",
-      "reconfigure_successful": "The Stickerbox connection was changed."
+      "reconfigure_successful": "The Stickerbox connection was changed.",
+      "invalid_discovery": "The Stickerbox app sent an address or key that can't be used. Restart the app."
     }
   },
   "options": {

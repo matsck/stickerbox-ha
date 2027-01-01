@@ -20,6 +20,7 @@ from homeassistant.helpers.selector import (
     TextSelectorConfig,
     TextSelectorType,
 )
+from homeassistant.helpers.service_info.hassio import HassioServiceInfo
 
 from .api import CannotConnect, InvalidAuth, NotStickerbox, StickerboxClient, StickerboxError
 from .const import CONF_API_KEY, CONF_BRIDGE_KEY, CONF_HANDED_OVER, CONF_URL, DOMAIN
@@ -52,6 +53,16 @@ def _internal_url(hass: HomeAssistant) -> str:
         return get_url(hass, allow_external=False, allow_cloud=False, prefer_external=False)
     except NoURLAvailableError:
         return "http://homeassistant.local:8123"
+
+
+def _url_from_app(hass: HomeAssistant) -> str | None:
+    """Home Assistant's address as its own apps reach it (the Supervisor's
+    DNS knows the name "homeassistant"). None if it only answers https,
+    which the printer service can't use yet."""
+    api = hass.config.api
+    if api is None or api.use_ssl:
+        return None
+    return f"http://homeassistant:{api.port}"
 
 
 async def _check_stickerbox(hass: HomeAssistant, url: str, key: str) -> str | None:
@@ -145,6 +156,52 @@ class StickerboxConfigFlow(ConfigFlow, domain=DOMAIN):
                 return await self.async_step_bridge()
         return self.async_show_form(
             step_id="user", data_schema=_stickerbox_schema(user_input or {}), errors=errors
+        )
+
+    async def async_step_hassio(self, discovery_info: HassioServiceInfo) -> ConfigFlowResult:
+        """The Stickerbox app runs on this Home Assistant and sent its
+        address and key through the Supervisor."""
+        await self.async_set_unique_id(DOMAIN)
+        self._abort_if_unique_id_configured()
+        config = discovery_info.config
+        url = normalize_url(f"http://{config.get('host')}:{config.get('port')}")
+        key = config.get("api_key")
+        if url is None or not isinstance(key, str) or not _KEY.match(key):
+            return self.async_abort(reason="invalid_discovery")
+        self._data = {CONF_URL: url, CONF_API_KEY: key, CONF_HANDED_OVER: False}
+        self.context["title_placeholders"] = {"name": discovery_info.name}
+        return await self.async_step_hassio_confirm()
+
+    async def async_step_hassio_confirm(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Connect to the app and hand it the bridge key, its only way to a
+        printer; the form says so, and submitting it is the consent."""
+        errors: dict[str, str] = {}
+        placeholders = {"error": ""}
+        if user_input is not None:
+            from . import new_bridge_key
+
+            ha_url = _url_from_app(self.hass)
+            if ha_url is None:
+                errors["base"] = "ha_needs_http"
+            elif err := await _check_stickerbox(self.hass, self._data[CONF_URL], self._data[CONF_API_KEY]):
+                errors["base"] = err
+            else:
+                self._data[CONF_BRIDGE_KEY] = new_bridge_key()
+                errors, extra = await _hand_over(
+                    self.hass, self._data, {CONF_HA_URL: ha_url, CONF_TRANSPORT: "ha"}
+                )
+                placeholders.update(extra)
+            if not errors:
+                return self.async_create_entry(
+                    title="Stickerbox", data={**self._data, CONF_HANDED_OVER: True}
+                )
+        return self.async_show_form(
+            step_id="hassio_confirm",
+            data_schema=vol.Schema({}),
+            errors=errors,
+            description_placeholders=placeholders,
         )
 
     async def async_step_bridge(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
