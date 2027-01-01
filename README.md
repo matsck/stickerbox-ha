@@ -6,6 +6,9 @@
 > rough edges: labels can come out late or need a reprint while the
 > Bluetooth path is being tuned. Don't rely on it for anything important yet.
 
+[![Open your Home Assistant and show the Stickerbox repository in HACS.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=matsck&repository=stickerbox-ha&category=integration)
+[![Open your Home Assistant and start setting up Stickerbox.](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start/?domain=stickerbox)
+
 Home Assistant integration for [Stickerbox](https://github.com/matsck/stickerbox),
 the self-hosted label printing server for Supvan / Katasymbol T50 printers.
 
@@ -32,11 +35,13 @@ leaves them free in between.
 You need Stickerbox 1.3 or newer (Settings → Home Assistant in Stickerbox).
 
 1. In Stickerbox: Settings → Access → Keys for programs → create a key.
-2. In HACS: *Custom repositories* → add `https://github.com/matsck/stickerbox-ha`
-   as an *Integration*, then install **Stickerbox** and restart Home Assistant.
+2. In HACS: the *Open in HACS* button above (or *Custom repositories* → add
+   `https://github.com/matsck/stickerbox-ha` as an *Integration*), then
+   install **Stickerbox** and restart Home Assistant.
    (Without HACS: copy `custom_components/stickerbox` into your
    `config/custom_components/` folder and restart.)
-3. Settings → Devices & services → *Add integration* → **Stickerbox**. Enter
+3. The *Add integration* button above (or Settings → Devices & services →
+   *Add integration* → **Stickerbox**). Enter
    Stickerbox's address (e.g. `http://labelprinterservice.local`) and the key.
 4. The next screen asks whether Stickerbox may print through Home
    Assistant's Bluetooth. If you turn it on, the integration hands Stickerbox
