@@ -3,7 +3,7 @@
     "step": {
       "user": {
         "title": "Connect Stickerbox",
-        "description": "Stickerbox's address (for example http://labelprinterservice.local) and a key for it. Create the key in Stickerbox: Settings → Access → Keys for programs.",
+        "description": "Stickerbox's address (the one you open it with in the browser) and a key for it. Create the key in Stickerbox: Settings → Access → Keys for programs.",
         "data": {
           "url": "Stickerbox address",
           "api_key": "Stickerbox key"
@@ -38,8 +38,8 @@
       "cannot_connect": "Stickerbox isn't reachable at that address.",
       "invalid_auth": "Stickerbox refused that key.",
       "not_stickerbox": "Something answered at that address, but not Stickerbox (or a Stickerbox too old for this).",
-      "invalid_url": "Not a valid address. Example: http://labelprinterservice.local",
-      "ha_url_http": "Use Home Assistant's http:// address on your network, for example http://homeassistant.local:8123.",
+      "invalid_url": "Not a valid address. Use the address you open Stickerbox with in the browser.",
+      "ha_url_http": "Use Home Assistant's address on your network that starts with http (https isn't supported yet).",
       "hand_over_failed": "Stickerbox didn't take the bridge key."
     },
     "abort": {
@@ -85,7 +85,7 @@
     "error": {
       "cannot_connect": "Stickerbox isn't reachable.",
       "invalid_auth": "Stickerbox refused this integration's key: reconfigure the integration.",
-      "ha_url_http": "Use Home Assistant's http:// address on your network, for example http://homeassistant.local:8123.",
+      "ha_url_http": "Use Home Assistant's address on your network that starts with http (https isn't supported yet).",
       "hand_over_failed": "Stickerbox didn't take it."
     }
   },
