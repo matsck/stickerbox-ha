@@ -1,0 +1,23 @@
+{
+  "entity": {
+    "sensor": {
+      "roll": { "default": "mdi:label-outline" },
+      "labels_left": { "default": "mdi:label-multiple-outline" },
+      "battery": {
+        "default": "mdi:battery",
+        "state": { "low": "mdi:battery-alert", "usb": "mdi:power-plug" }
+      },
+      "queued_prints": { "default": "mdi:tray-full" },
+      "queued_labels": { "default": "mdi:label-multiple" },
+      "current_print": { "default": "mdi:printer" }
+    },
+    "switch": {
+      "pause_queue": { "default": "mdi:pause-circle-outline" }
+    },
+    "button": {
+      "cancel_current": { "default": "mdi:printer-off" },
+      "cancel_all": { "default": "mdi:tray-remove" },
+      "clear_finished": { "default": "mdi:broom" }
+    }
+  }
+}
