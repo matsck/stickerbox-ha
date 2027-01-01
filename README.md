@@ -17,10 +17,11 @@ actions are planned.
 
 ## How it works
 
-Stickerbox's printer service (supvan-cups) connects to Home Assistant's
-websocket API with an access token. This integration adds three commands
-there: list the printers Home Assistant sees, open a link to one, and write
-to it. Home Assistant picks the adapter or proxy that hears the printer best.
+The integration makes a **bridge key** and offers a small printer bridge in
+Home Assistant (`/api/stickerbox/bridge`). Stickerbox's printer service
+(supvan-cups) connects to it with that key and can then list the printers
+Home Assistant sees, open a link to one, and write to it. Home Assistant
+picks the adapter or proxy that hears the printer best.
 
 The link exists only while Stickerbox prints or checks the printer, and is
 closed a minute later. A proxy has only a few connection slots, so this
@@ -28,36 +29,61 @@ leaves them free in between.
 
 ## Install
 
-1. In HACS: *Custom repositories* → add `https://github.com/matsck/stickerbox-ha`
+You need Stickerbox 1.3 or newer (Settings → Home Assistant in Stickerbox).
+
+1. In Stickerbox: Settings → Access → Keys for programs → create a key.
+2. In HACS: *Custom repositories* → add `https://github.com/matsck/stickerbox-ha`
    as an *Integration*, then install **Stickerbox** and restart Home Assistant.
    (Without HACS: copy `custom_components/stickerbox` into your
    `config/custom_components/` folder and restart.)
-2. Settings → Devices & services → *Add integration* → **Stickerbox**.
-3. Your profile → Security → *Long-lived access tokens* → create one. It has
-   to belong to an administrator: the commands are admin-only.
-4. On the Stickerbox machine, follow "Printing through Home Assistant's
-   Bluetooth" in Stickerbox's technical reference: store the token, set
-   `SUPVAN_TRANSPORT=ha` and `SUPVAN_HA_URL`, restart supvan-printer-app.
+3. Settings → Devices & services → *Add integration* → **Stickerbox**. Enter
+   Stickerbox's address (e.g. `http://labelprinterservice.local`) and the key.
+4. The next screen asks whether Stickerbox may print through Home
+   Assistant's Bluetooth. If you turn it on, the integration hands Stickerbox
+   the bridge key (see Security below).
+
+You can also do step 4 later from the integration's options, or paste the
+key into Stickerbox yourself (options → *Show the bridge key*, then in
+Stickerbox: Settings → Home Assistant → *Set up by hand*).
 
 The proxy must allow active connections (ESPHome `bluetooth_proxy:` with
 `active: true`, the default).
+
+**Updating from 0.1:** Home Assistant asks for Stickerbox's address and key
+once. If you gave Stickerbox an access token before, switch to the bridge
+key (Stickerbox's technical reference explains how): a token gives full
+access to Home Assistant, the bridge key doesn't.
 
 ## Tested with
 
 - One Katasymbol T50M Pro, Home Assistant OS, one ESPHome Bluetooth proxy
   (an Everything Presence Lite): printing works; occasional stalls are being
   looked into
-- Automated tests against Home Assistant 2026.2 and 2026.10, including an
-  end-to-end test with Stickerbox's printer service and a simulated printer
+- Automated tests against Home Assistant 2026.2 and 2026.10, including
+  end-to-end tests with Stickerbox's printer service (bridge key and access
+  token) and a simulated printer
 
 ## Security
 
-- The commands are available to administrators only.
-- A link can only be used by the websocket connection that opened it, at
-  most four links exist at once, and one per printer.
-- All input is checked (addresses, UUIDs, hex data up to 1 KB).
-- Closing the connection ends the link, so a crashed client can't keep a
-  proxy slot.
+- **The bridge key opens the printer bridge and nothing else.** It is not a
+  Home Assistant token: it gives no access to your devices, data or
+  settings. The bridge itself reaches **Supvan label printers only**
+  (recognised by their address prefix or name) and opens links only on
+  their printer services, so it can't write to other Bluetooth devices.
+  Whoever holds the key could reach label printers near your proxies.
+- Handing the key to Stickerbox is off by default and needs your
+  confirmation, with a warning. The options replace the key (the old one
+  stops working at once) or turn the bridge off (Stickerbox forgets the key,
+  the bridge gets a new one).
+- Wrong keys count as failed logins: Home Assistant shows its "Login attempt
+  failed" notification, and bans the address if its IP ban is on.
+- A link can only be used by the connection that opened it, at most four
+  links exist at once and one per printer, and a connection that goes quiet
+  for 2 minutes is closed. All input is checked (addresses, UUIDs, hex data
+  up to 1 KB, message size).
+- The older way in (Home Assistant's own websocket API, for
+  administrators) still works for setups from 0.1, with the same printer
+  limits.
 
 ## Contributing
 

@@ -6,10 +6,6 @@ import asyncio
 
 from bleak.exc import BleakError
 
-from homeassistant import config_entries
-from homeassistant.core import HomeAssistant
-from homeassistant.data_entry_flow import FlowResultType
-
 from .conftest import ADDRESS, E0FF, SERVICES, FakePrinter
 
 
@@ -32,22 +28,13 @@ async def connect(ws, address: str = ADDRESS) -> tuple[int, dict]:
     return msg["id"], msg
 
 
-async def test_config_flow_makes_one_entry(hass: HomeAssistant, mock_bluetooth, ble_world) -> None:
-    result = await hass.config_entries.flow.async_init("stickerbox", context={"source": config_entries.SOURCE_USER})
-    assert result["type"] is FlowResultType.FORM
-    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
-    assert result["type"] is FlowResultType.CREATE_ENTRY
-    await hass.async_block_till_done()
-    again = await hass.config_entries.flow.async_init("stickerbox", context={"source": config_entries.SOURCE_USER})
-    assert again["type"] is FlowResultType.ABORT
-
-
 async def test_printer_list_filters_and_keeps_the_best_signal(hass, setup_stickerbox, hass_ws_client) -> None:
     ws = await hass_ws_client(hass)
     await ws.send_json_auto_id({"type": "stickerbox/printers", "ouis": ["A4:93:40"], "prefixes": ["T0178B"]})
     msg = await ws.receive_json()
     assert msg["success"], msg
     printers = {p["address"]: p for p in msg["result"]["printers"]}
+    # The kitchen sensor matches no printer rule: never listed.
     assert set(printers) == {ADDRESS, "A4:93:40:00:00:09", "22:22:33:44:55:66"}
     assert printers[ADDRESS]["source"] == "F0:24:F9:4E:22:AA", "the proxy hears it best"
     assert printers[ADDRESS]["rssi"] == -60
@@ -220,8 +207,11 @@ async def test_one_link_per_printer_and_a_limit(hass, setup_stickerbox, hass_ws_
     _, msg = await connect(ws)
     assert msg["error"]["code"] == "busy"
 
+    from types import SimpleNamespace
+
     others = [f"A4:93:40:00:00:0{i}" for i in range(1, 5)]
     ble_world.reachable.update(others)
+    ble_world.seen.extend(SimpleNamespace(address=a, name="T0178B1", rssi=-70, source="hci0") for a in others)
     codes = []
     for address in others:
         _, msg = await connect(ws, address)
@@ -251,3 +241,23 @@ async def test_websocket_closing_while_connecting_cancels(hass, setup_stickerbox
     ws2 = await hass_ws_client(hass)
     _, msg = await connect(ws2)
     assert msg["success"], "the slot was freed"
+
+
+async def test_only_printers_and_printer_services(hass, setup_stickerbox, hass_ws_client, ble_world, printer) -> None:
+    """The bridge can't be used to reach other Bluetooth devices."""
+    from types import SimpleNamespace
+
+    ws = await hass_ws_client(hass)
+    # A device Home Assistant can reach, but not a printer.
+    ble_world.seen.append(SimpleNamespace(address="11:22:33:44:55:77", name="Front door lock", rssi=-40, source="hci0"))
+    ble_world.reachable.add("11:22:33:44:55:77")
+    _, msg = await connect(ws, "11:22:33:44:55:77")
+    assert msg["error"]["code"] == "not_found"
+    assert ble_world.connects == 0
+    # A printer, but services that aren't a printer's.
+    other = [{"service": "0000180f-0000-1000-8000-00805f9b34fb", "notify": "00002a19-0000-1000-8000-00805f9b34fb",
+              "write": "00002a19-0000-1000-8000-00805f9b34fb"}]
+    await ws.send_json_auto_id({"type": "stickerbox/connect", "address": ADDRESS, "services": other})
+    msg = await ws.receive_json()
+    assert msg["error"]["code"] == "no_service"
+    assert ble_world.connects == 0

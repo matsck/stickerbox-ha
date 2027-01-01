@@ -2,13 +2,99 @@
   "config": {
     "step": {
       "user": {
-        "title": "Stickerbox",
-        "description": "Lets Stickerbox reach its label printer through Home Assistant's Bluetooth (an ESPHome Bluetooth proxy or this machine's adapter). Stickerbox needs a long-lived access token of an administrator to use it."
+        "title": "Connect Stickerbox",
+        "description": "Stickerbox's address (for example http://labelprinterservice.local) and a key for it. Create the key in Stickerbox: Settings → Access → Keys for programs.",
+        "data": {
+          "url": "Stickerbox address",
+          "api_key": "Stickerbox key"
+        }
+      },
+      "bridge": {
+        "title": "Print through Home Assistant's Bluetooth?",
+        "description": "Stickerbox can reach its printer through Home Assistant's Bluetooth: an ESPHome Bluetooth proxy near the printer, or this machine's adapter.\n\n**If you turn this on**, this integration sends Stickerbox a bridge key. The key lets Stickerbox use Home Assistant's Bluetooth to reach **Supvan label printers only**. It gives **no other access** to Home Assistant: no devices, no data, no settings. Whoever controls the Stickerbox server could use it to reach label printers near your proxies.\n\nYou can turn it off at any time (the integration's options, or Stickerbox's settings). Leave it off if Stickerbox's server has Bluetooth near the printer itself.\n\n{error}",
+        "data": {
+          "hand_over": "Let Stickerbox print through Home Assistant's Bluetooth",
+          "ha_url": "Home Assistant's address, as Stickerbox reaches it (http only)",
+          "transport": "How Stickerbox reaches the printer"
+        }
+      },
+      "reauth_confirm": {
+        "title": "Connect Stickerbox",
+        "description": "Stickerbox's address and key are needed (missing after the update from 0.1, or Stickerbox refused the key).",
+        "data": {
+          "url": "Stickerbox address",
+          "api_key": "Stickerbox key"
+        }
+      },
+      "reconfigure": {
+        "title": "Change the Stickerbox connection",
+        "data": {
+          "url": "Stickerbox address",
+          "api_key": "Stickerbox key"
+        }
       }
+    },
+    "error": {
+      "cannot_connect": "Stickerbox isn't reachable at that address.",
+      "invalid_auth": "Stickerbox refused that key.",
+      "not_stickerbox": "Something answered at that address, but not Stickerbox (or a Stickerbox too old for this).",
+      "invalid_url": "Not a valid address. Example: http://labelprinterservice.local",
+      "ha_url_http": "Use Home Assistant's http:// address on your network, for example http://homeassistant.local:8123.",
+      "hand_over_failed": "Stickerbox didn't take the bridge key."
     },
     "abort": {
       "already_configured": "Stickerbox is already set up.",
-      "single_instance_allowed": "Stickerbox is already set up."
+      "single_instance_allowed": "Stickerbox is already set up.",
+      "reauth_successful": "Stickerbox is connected again.",
+      "reconfigure_successful": "The Stickerbox connection was changed."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Printing through Home Assistant's Bluetooth",
+        "menu_options": {
+          "hand_over": "Let Stickerbox use it",
+          "show_key": "Show the bridge key (to paste into Stickerbox by hand)",
+          "new_key": "Replace the bridge key",
+          "turn_off": "Turn it off"
+        }
+      },
+      "hand_over": {
+        "title": "Let Stickerbox use Home Assistant's Bluetooth",
+        "description": "The integration sends Stickerbox the bridge key. It lets Stickerbox reach **Supvan label printers only** through Home Assistant's Bluetooth and gives **no other access** to Home Assistant. Whoever controls the Stickerbox server could use it to reach label printers near your proxies.\n\n{error}",
+        "data": {
+          "hand_over": "Send Stickerbox the bridge key",
+          "ha_url": "Home Assistant's address, as Stickerbox reaches it (http only)",
+          "transport": "How Stickerbox reaches the printer"
+        }
+      },
+      "show_key": {
+        "title": "Bridge key",
+        "description": "Paste it into Stickerbox: Settings → Home Assistant → Set up by hand. Treat it like a password: it lets its holder reach label printers through Home Assistant's Bluetooth (nothing else).\n\n`{key}`"
+      },
+      "new_key": {
+        "title": "Replace the bridge key",
+        "description": "The current key stops working at once. If Stickerbox got the key from this integration, it gets the new one automatically; if you pasted it by hand, paste the new one.\n\n{error}"
+      },
+      "turn_off": {
+        "title": "Turn off printing through Home Assistant",
+        "description": "Stickerbox forgets the bridge key and reaches the printer over its own Bluetooth again. The bridge gets a new key, so any copy of the old one stops working.\n\n{error}"
+      }
+    },
+    "error": {
+      "cannot_connect": "Stickerbox isn't reachable.",
+      "invalid_auth": "Stickerbox refused this integration's key: reconfigure the integration.",
+      "ha_url_http": "Use Home Assistant's http:// address on your network, for example http://homeassistant.local:8123.",
+      "hand_over_failed": "Stickerbox didn't take it."
+    }
+  },
+  "selector": {
+    "transport": {
+      "options": {
+        "ha": "Only through Home Assistant",
+        "both": "Stickerbox's own Bluetooth first, then Home Assistant"
+      }
     }
   }
 }

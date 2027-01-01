@@ -189,10 +189,19 @@ def ble_world(printer: FakePrinter):
         yield state
 
 
+BRIDGE_KEY = "sbb_" + "K" * 43
+ENTRY_DATA = {
+    "url": "http://labelprinterservice.local",
+    "api_key": "sb_testkey_0123456789",
+    "bridge_key": BRIDGE_KEY,
+    "handed_over": False,
+}
+
+
 @pytest.fixture
 async def setup_stickerbox(hass: HomeAssistant, mock_bluetooth, ble_world):
     """The integration set up with one config entry."""
-    entry = MockConfigEntry(domain="stickerbox", data={}, unique_id="stickerbox")
+    entry = MockConfigEntry(domain="stickerbox", data=dict(ENTRY_DATA), unique_id="stickerbox", version=2)
     entry.add_to_hass(hass)
     assert await async_setup_component(hass, "stickerbox", {})
     await hass.async_block_till_done()

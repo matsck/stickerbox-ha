@@ -25,7 +25,7 @@ import pytest
 
 from homeassistant.core import HomeAssistant
 
-from .conftest import ADDRESS, FakePrinter
+from .conftest import ADDRESS, BRIDGE_KEY, FakePrinter
 
 # A real local port for the Rust programs (Home Assistant's test plugin
 # blocks sockets unless a test asks for them).
@@ -69,6 +69,17 @@ async def test_cli_probes_and_prints_through_home_assistant(
 
 
 @pytest.mark.skipif(not CLI, reason="SUPVAN_CLI not set")
+async def test_cli_with_the_bridge_key(hass, setup_stickerbox, aiohttp_client, printer: FakePrinter) -> None:
+    env = dict(os.environ, SUPVAN_HA_URL=await ha_url(hass, aiohttp_client), SUPVAN_HA_TOKEN=BRIDGE_KEY, RUST_LOG="info")
+    code, out = await run(CLI, "probe", f"ha://{ADDRESS}", env=env)
+    assert code == 0, out
+    assert "linked to A4:93:40:8B:97:E1 through Home Assistant" in out, out
+    env["SUPVAN_HA_TOKEN"] = BRIDGE_KEY[:-1] + "x"
+    code, out = await run(CLI, "probe", f"ha://{ADDRESS}", env=env)
+    assert code != 0 and "refused the bridge key" in out, out
+
+
+@pytest.mark.skipif(not CLI, reason="SUPVAN_CLI not set")
 async def test_cli_wrong_token(hass, setup_stickerbox, aiohttp_client) -> None:
     env = dict(os.environ, SUPVAN_HA_URL=await ha_url(hass, aiohttp_client), SUPVAN_HA_TOKEN="nope")
     code, out = await run(CLI, "probe", f"ha://{ADDRESS}", env=env)
@@ -107,7 +118,7 @@ async def test_printer_service_prints_and_lets_go(
         os.environ,
         SUPVAN_TRANSPORT="ha",
         SUPVAN_HA_URL=await ha_url(hass, aiohttp_client),
-        SUPVAN_HA_TOKEN=hass_access_token,
+        SUPVAN_HA_TOKEN=BRIDGE_KEY,
         SUPVAN_HA_IDLE="2",
         SUPVAN_HA_SETTLE="1",
         SUPVAN_HOST="127.0.0.1",
@@ -210,7 +221,7 @@ async def test_printer_off_at_start_prints_once_it_is_on(
         os.environ,
         SUPVAN_TRANSPORT="ha",
         SUPVAN_HA_URL=await ha_url(hass, aiohttp_client),
-        SUPVAN_HA_TOKEN=hass_access_token,
+        SUPVAN_HA_TOKEN=BRIDGE_KEY,
         SUPVAN_HA_IDLE="2",
         SUPVAN_HA_SETTLE="0",
         SUPVAN_HOST="127.0.0.1",
