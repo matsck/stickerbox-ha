@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any
 
 from homeassistant.components.sensor import (
@@ -17,7 +18,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from . import StickerboxConfigEntry
-from .coordinator import StickerboxData, as_dict, as_int, as_text
+from .coordinator import StickerboxData, as_dict, as_int, as_text, last_checked
 from .entity import PrinterEntity, ServerEntity, add_for_each_printer
 
 PARALLEL_UPDATES = 0
@@ -49,7 +50,7 @@ def _battery(printer: dict[str, Any]) -> str | None:
 
 @dataclass(frozen=True, kw_only=True)
 class PrinterSensorDescription(SensorEntityDescription):
-    value: Callable[[dict[str, Any]], str | int | None]
+    value: Callable[[dict[str, Any]], str | int | datetime | None]
     attributes: Callable[[dict[str, Any]], dict[str, Any]] | None = None
 
 
@@ -69,6 +70,13 @@ PRINTER_SENSORS = (
         options=BATTERY,
         entity_category=EntityCategory.DIAGNOSTIC,
         value=_battery,
+    ),
+    PrinterSensorDescription(
+        key="last_checked",
+        translation_key="last_checked",
+        device_class=SensorDeviceClass.TIMESTAMP,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value=last_checked,
     ),
 )
 
@@ -129,7 +137,7 @@ class PrinterSensor(PrinterEntity, SensorEntity):
     entity_description: PrinterSensorDescription
 
     @property
-    def native_value(self) -> str | int | None:
+    def native_value(self) -> str | int | datetime | None:
         return self.entity_description.value(self.printer or {})
 
     @property

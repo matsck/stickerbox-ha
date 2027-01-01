@@ -28,11 +28,12 @@ Each printer is its own device:
 
 | Entity | Shows |
 | --- | --- |
-| Online | Whether the printer can be reached |
+| Online | Whether the printer can be reached; *unknown* when it hasn't been checked for 2½ minutes |
 | Problem | On when it needs attention: lid open, out of labels, printhead cooling down. The `reasons` attribute says which |
 | Roll | Size of the roll in the printer, e.g. `40 × 30 mm` |
 | Labels left | Labels left on the roll, as the roll's tag counts them |
 | Battery | `OK`, `Low` or `USB power`. The printer doesn't report a percentage |
+| Last checked | When the values above were read |
 
 The **Stickerbox** device has the print queue:
 
@@ -44,6 +45,11 @@ The **Stickerbox** device has the print queue:
 | Cancel current print (button) | Cancels the print that is coming out |
 | Cancel all prints (button) | Cancels everything printing or waiting |
 | Clear finished prints (button) | Empties Stickerbox's list of finished prints. They can't be reprinted from there afterwards |
+
+**Printing through Home Assistant's Bluetooth:** Stickerbox then checks the
+printer only around prints, to keep the proxy's connection free. So *Online*
+is *unknown* in between, and the other values are from the last print (see
+*Last checked*).
 
 Home Assistant asks Stickerbox every 10 seconds, and every 3 seconds while
 prints are in the queue. Jobs that other computers send straight to the

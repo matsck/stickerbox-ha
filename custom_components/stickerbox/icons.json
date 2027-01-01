@@ -7,6 +7,7 @@
         "default": "mdi:battery",
         "state": { "low": "mdi:battery-alert", "usb": "mdi:power-plug" }
       },
+      "last_checked": { "default": "mdi:clock-check-outline" },
       "queued_prints": { "default": "mdi:tray-full" },
       "queued_labels": { "default": "mdi:label-multiple" },
       "current_print": { "default": "mdi:printer" }

@@ -68,9 +68,30 @@ async def test_printer_changes(hass, setup_stickerbox, api) -> None:
     assert value(hass, "sensor.workshop_labels_left") == "unavailable"
 
 
+async def test_online_is_unknown_when_nobody_looked(hass, setup_stickerbox, api) -> None:
+    """Through Home Assistant's Bluetooth, Stickerbox checks only around prints."""
+    online, now = "binary_sensor.workshop_online", int(dt_util.utcnow().timestamp())
+
+    def seen(ago: int, **extra) -> None:
+        api.printers = [t50(details={"updated": now - ago, "remaining": 9}, **extra)]
+
+    for n, (ago, extra, expected) in enumerate((
+        (30, {}, "on"),
+        (600, {}, "unknown"),
+        (600, {"state": "processing"}, "on"),     # a long run
+        (600, {"online": False}, "off"),
+    )):
+        seen(ago, **extra)
+        await poll(hass, 11 * (n + 1))
+        assert value(hass, online) == expected, (ago, extra)
+    checked = dt_util.parse_datetime(value(hass, "sensor.workshop_last_checked"))
+    assert checked.timestamp() == now - 600
+    assert value(hass, "sensor.workshop_labels_left") == "9", "the last known value stays"
+
+
 async def test_odd_values_are_ignored(hass, setup_stickerbox, api) -> None:
     api.printers = [
-        t50(attention="x", size=5, details={"remaining": "many", "battery": "full", "roll": []}),
+        t50(attention="x", size=5, details={"remaining": "many", "battery": "full", "updated": "x", "roll": []}),
         "nonsense", {"name": None}, {"label": "nameless"},
     ]
     await poll(hass)

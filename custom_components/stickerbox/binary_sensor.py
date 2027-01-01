@@ -11,8 +11,10 @@ from homeassistant.components.binary_sensor import (
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.util import dt as dt_util
 
 from . import StickerboxConfigEntry
+from .coordinator import STALE_AFTER, last_checked
 from .entity import PrinterEntity, add_for_each_printer
 
 PARALLEL_UPDATES = 0
@@ -44,8 +46,21 @@ class PrinterOnline(PrinterEntity, BinarySensorEntity):
         return self.coordinator.last_update_success
 
     @property
-    def is_on(self) -> bool:
-        return (self.printer or {}).get("online") is True
+    def is_on(self) -> bool | None:
+        """None (unknown) when nobody has looked for a while: Stickerbox goes
+        on saying "online" for a printer reached through Home Assistant's
+        Bluetooth, which it only checks around prints."""
+        printer = self.printer or {}
+        if printer.get("online") is not True:
+            return False
+        checked = last_checked(printer)
+        if (
+            checked is not None
+            and printer.get("state") != "processing"
+            and dt_util.utcnow() - checked > STALE_AFTER
+        ):
+            return None
+        return True
 
 
 class PrinterProblem(PrinterEntity, BinarySensorEntity):

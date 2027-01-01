@@ -138,6 +138,9 @@
           "usb": "USB power"
         }
       },
+      "last_checked": {
+        "name": "Last checked"
+      },
       "queued_prints": {
         "name": "Queued prints",
         "unit_of_measurement": "prints"

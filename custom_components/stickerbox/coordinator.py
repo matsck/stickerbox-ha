@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 import logging
 from typing import Any
 
@@ -20,6 +20,7 @@ _LOGGER = logging.getLogger(__name__)
 POLL_IDLE = timedelta(seconds=10)
 POLL_PRINTING = timedelta(seconds=3)      # while prints are in the queue
 MAX_PRINTERS = 16
+STALE_AFTER = timedelta(seconds=150)      # printers are normally checked every 30 s
 
 
 def as_int(value: Any) -> int | None:
@@ -33,6 +34,15 @@ def as_text(value: Any, limit: int = 255) -> str | None:
 
 def as_dict(value: Any) -> dict[str, Any]:
     return value if isinstance(value, dict) else {}
+
+
+def last_checked(printer: dict[str, Any]) -> datetime | None:
+    """When Stickerbox's printer service last heard from (or missed) the
+    printer. Through Home Assistant's Bluetooth that is only around prints."""
+    updated = as_int(as_dict(printer.get("details")).get("updated"))
+    if updated is None or not 0 < updated < 2**33:
+        return None
+    return datetime.fromtimestamp(updated, UTC)
 
 
 @dataclass
