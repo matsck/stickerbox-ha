@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import logging
 import re
 from collections.abc import Mapping
 from typing import Any
@@ -11,6 +13,7 @@ import voluptuous as vol
 from homeassistant.config_entries import ConfigEntry, ConfigFlow, ConfigFlowResult, OptionsFlow
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.hassio import is_hassio
 from homeassistant.helpers.network import NoURLAvailableError, get_url
 from homeassistant.helpers.selector import (
     SelectSelector,
@@ -20,9 +23,12 @@ from homeassistant.helpers.selector import (
     TextSelectorConfig,
     TextSelectorType,
 )
+from homeassistant.helpers.service_info.hassio import HassioServiceInfo
 
 from .api import CannotConnect, InvalidAuth, NotStickerbox, StickerboxClient, StickerboxError
 from .const import CONF_API_KEY, CONF_BRIDGE_KEY, CONF_HANDED_OVER, CONF_URL, DOMAIN
+
+_LOGGER = logging.getLogger(__name__)
 
 CONF_HAND_OVER = "hand_over"
 CONF_HA_URL = "ha_url"
@@ -52,6 +58,73 @@ def _internal_url(hass: HomeAssistant) -> str:
         return get_url(hass, allow_external=False, allow_cloud=False, prefer_external=False)
     except NoURLAvailableError:
         return "http://homeassistant.local:8123"
+
+
+def _url_from_app(hass: HomeAssistant) -> str | None:
+    """Home Assistant's address as its own apps reach it (the Supervisor's
+    DNS knows the name "homeassistant"). None if it only answers https,
+    which the printer service can't use yet."""
+    api = hass.config.api
+    if api is None or api.use_ssl:
+        return None
+    return f"http://homeassistant:{api.port}"
+
+
+def _app_data(config: Mapping[str, Any]) -> dict[str, str] | None:
+    """Address and key out of what the Stickerbox app announced."""
+    url = normalize_url(f"http://{config.get('host')}:{config.get('port')}")
+    key = config.get("api_key")
+    if url is None or not isinstance(key, str) or not _KEY.match(key):
+        return None
+    return {CONF_URL: url, CONF_API_KEY: key}
+
+
+async def _find_app(hass: HomeAssistant) -> dict[str, str] | None:
+    """Address and key of the Stickerbox app running on this Home Assistant,
+    from the message it leaves with the Supervisor on each start. The
+    Supervisor lists only the messages of apps that are running."""
+    if not is_hassio(hass):
+        return None
+    from aiohasupervisor import SupervisorError
+
+    from homeassistant.components.hassio import get_supervisor_client
+
+    try:
+        messages = await get_supervisor_client(hass).discovery.list()
+    except SupervisorError as err:
+        _LOGGER.warning("Couldn't ask the Supervisor for the Stickerbox app: %s", err)
+        return None
+    return next((d for m in messages if m.service == DOMAIN and (d := _app_data(m.config))), None)
+
+
+async def _connect_app(
+    hass: HomeAssistant, app: Mapping[str, str]
+) -> tuple[dict[str, Any], dict[str, str], dict[str, str]]:
+    """Check the app and hand it a new bridge key, its only way to a printer.
+    Returns (entry data, errors, placeholders)."""
+    from . import new_bridge_key
+
+    ha_url = _url_from_app(hass)
+    if ha_url is None:
+        return {}, {"base": "ha_needs_http"}, {}
+    if err := await _check_stickerbox(hass, app[CONF_URL], app[CONF_API_KEY]):
+        return {}, {"base": "app_" + err}, {}
+    data = {**app, CONF_BRIDGE_KEY: new_bridge_key(), CONF_HANDED_OVER: True}
+    errors, extra = await _hand_over(hass, data, {CONF_HA_URL: ha_url, CONF_TRANSPORT: "ha"})
+    return data, errors, extra
+
+
+async def _leave_server(hass: HomeAssistant, old: Mapping[str, Any]) -> None:
+    """Have the Stickerbox server used until now forget its bridge key, which
+    no longer works. It may be switched off already; that's fine."""
+    client = StickerboxClient(async_get_clientsession(hass), old[CONF_URL], old[CONF_API_KEY])
+    try:
+        async with asyncio.timeout(5):
+            st = await client.bridge_status()
+            if st.get("configured") and st.get("source") != "env" and st.get("set_by") != "settings":
+                await client.remove_bridge()
+    except (StickerboxError, TimeoutError) as err:
+        _LOGGER.info("The Stickerbox server at %s wasn't told to stop using the bridge: %r", old[CONF_URL], err)
 
 
 async def _check_stickerbox(hass: HomeAssistant, url: str, key: str) -> str | None:
@@ -113,6 +186,7 @@ class StickerboxConfigFlow(ConfigFlow, domain=DOMAIN):
 
     def __init__(self) -> None:
         self._data: dict[str, Any] = {}
+        self._app: dict[str, str] | None = None
 
     @staticmethod
     @callback
@@ -120,9 +194,16 @@ class StickerboxConfigFlow(ConfigFlow, domain=DOMAIN):
         return StickerboxOptionsFlow()
 
     async def async_step_user(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
-        """Stickerbox's address and an API key."""
+        """The app on this Home Assistant, or a server elsewhere. Without a
+        Supervisor there are no apps, so nothing to choose."""
         await self.async_set_unique_id(DOMAIN)
         self._abort_if_unique_id_configured()
+        if is_hassio(self.hass):
+            return self.async_show_menu(step_id="user", menu_options=["app", "server"])
+        return await self.async_step_server()
+
+    async def async_step_server(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        """Stickerbox's address and an API key."""
         errors: dict[str, str] = {}
         if user_input is not None:
             url = normalize_url(user_input[CONF_URL])
@@ -144,8 +225,67 @@ class StickerboxConfigFlow(ConfigFlow, domain=DOMAIN):
                 }
                 return await self.async_step_bridge()
         return self.async_show_form(
-            step_id="user", data_schema=_stickerbox_schema(user_input or {}), errors=errors
+            step_id="server", data_schema=_stickerbox_schema(user_input or {}), errors=errors
         )
+
+    async def async_step_hassio(self, discovery_info: HassioServiceInfo) -> ConfigFlowResult:
+        """The Stickerbox app runs on this Home Assistant and sent its
+        address and key through the Supervisor."""
+        await self.async_set_unique_id(DOMAIN)
+        self._abort_if_unique_id_configured()
+        self._app = _app_data(discovery_info.config)
+        if self._app is None:
+            return self.async_abort(reason="invalid_discovery")
+        self.context["title_placeholders"] = {"name": discovery_info.name}
+        return await self.async_step_app()
+
+    async def _app_form(
+        self, step_id: str, user_input: dict[str, Any] | None
+    ) -> tuple[dict[str, Any] | None, ConfigFlowResult | None]:
+        """One screen that connects the app: it says what the app gets, and
+        submitting it is the consent. Returns (entry data, None) once
+        connected, else (None, the screen)."""
+        errors: dict[str, str] = {}
+        placeholders = {"error": ""}
+        if self._app is None:
+            self._app = await _find_app(self.hass)
+        if self._app is None:
+            errors["base"] = "app_not_found"
+        elif user_input is not None:
+            data, errors, extra = await _connect_app(self.hass, self._app)
+            if not errors:
+                return data, None
+            placeholders.update(extra)
+            # Ask again for the next try: a restart can have changed the key.
+            self._app = await _find_app(self.hass) or self._app
+        return None, self.async_show_form(
+            step_id=step_id, data_schema=vol.Schema({}), errors=errors, description_placeholders=placeholders
+        )
+
+    async def async_step_app(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        """Use the Stickerbox app on this Home Assistant."""
+        data, form = await self._app_form("app", user_input)
+        return form or self.async_create_entry(title="Stickerbox", data=data)
+
+    async def _move_to_app(
+        self, step_id: str, entry: ConfigEntry, user_input: dict[str, Any] | None
+    ) -> ConfigFlowResult:
+        data, form = await self._app_form(step_id, user_input)
+        if form:
+            return form
+        old = dict(entry.data)
+        result = self.async_update_reload_and_abort(entry, data_updates=data)
+        if old.get(CONF_HANDED_OVER) and old.get(CONF_URL) and old[CONF_URL] != data[CONF_URL]:
+            await _leave_server(self.hass, old)
+        return result
+
+    async def async_step_reconfigure_app(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        """Change from a server to the app (or connect the app again)."""
+        return await self._move_to_app("reconfigure_app", self._get_reconfigure_entry(), user_input)
+
+    async def async_step_reauth_app(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        """The app has a new key, e.g. after it was installed again."""
+        return await self._move_to_app("reauth_app", self._get_reauth_entry(), user_input)
 
     async def async_step_bridge(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         """Whether Stickerbox may print through Home Assistant's Bluetooth."""
@@ -167,6 +307,10 @@ class StickerboxConfigFlow(ConfigFlow, domain=DOMAIN):
         )
 
     async def async_step_reauth(self, entry_data: Mapping[str, Any]) -> ConfigFlowResult:
+        app = await _find_app(self.hass)
+        if app and app[CONF_URL] == entry_data.get(CONF_URL):
+            self._app = app
+            return await self.async_step_reauth_app()
         return await self.async_step_reauth_confirm()
 
     async def async_step_reauth_confirm(
@@ -195,6 +339,16 @@ class StickerboxConfigFlow(ConfigFlow, domain=DOMAIN):
     async def async_step_reconfigure(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
+        """The app or a server, as in the first setup."""
+        if is_hassio(self.hass):
+            return self.async_show_menu(
+                step_id="reconfigure", menu_options=["reconfigure_app", "reconfigure_server"]
+            )
+        return await self.async_step_reconfigure_server()
+
+    async def async_step_reconfigure_server(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
         """Change Stickerbox's address or key."""
         entry = self._get_reconfigure_entry()
         errors: dict[str, str] = {}
@@ -210,7 +364,7 @@ class StickerboxConfigFlow(ConfigFlow, domain=DOMAIN):
                     entry, data_updates={CONF_URL: url, CONF_API_KEY: key}
                 )
         return self.async_show_form(
-            step_id="reconfigure",
+            step_id="reconfigure_server",
             data_schema=_stickerbox_schema(user_input or entry.data),
             errors=errors,
         )

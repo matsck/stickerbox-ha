@@ -2,6 +2,17 @@
   "config": {
     "step": {
       "user": {
+        "title": "Where does Stickerbox run?",
+        "menu_options": {
+          "app": "Stickerbox app on this Home Assistant",
+          "server": "Stickerbox on another machine"
+        }
+      },
+      "app": {
+        "title": "Connect the Stickerbox app",
+        "description": "Address and key are filled in for you.\n\nThe app reaches the label printer through Home Assistant's Bluetooth. For that it gets a bridge key, which opens **Supvan label printers only** and gives **no other access** to Home Assistant. You can turn it off at any time in the integration's options.\n\n{error}"
+      },
+      "server": {
         "title": "Connect Stickerbox",
         "description": "Stickerbox's address (the one you open it with in the browser) and a key for it. Create the key in Stickerbox: Settings → Access → Keys for programs.",
         "data": {
@@ -26,7 +37,22 @@
           "api_key": "Stickerbox key"
         }
       },
+      "reauth_app": {
+        "title": "Connect the Stickerbox app again",
+        "description": "The Stickerbox app has a new key, for example because it was installed again.\n\nThe app reaches the label printer through Home Assistant's Bluetooth. For that it gets a bridge key, which opens **Supvan label printers only** and gives **no other access** to Home Assistant. You can turn it off at any time in the integration's options.\n\n{error}"
+      },
       "reconfigure": {
+        "title": "Where does Stickerbox run?",
+        "menu_options": {
+          "reconfigure_app": "Stickerbox app on this Home Assistant",
+          "reconfigure_server": "Stickerbox on another machine"
+        }
+      },
+      "reconfigure_app": {
+        "title": "Use the Stickerbox app",
+        "description": "Address and key are filled in for you. If you used a Stickerbox server until now, stop it first: the printer talks to only one program at a time.\n\nThe app reaches the label printer through Home Assistant's Bluetooth. For that it gets a bridge key, which opens **Supvan label printers only** and gives **no other access** to Home Assistant. You can turn it off at any time in the integration's options.\n\n{error}"
+      },
+      "reconfigure_server": {
         "title": "Change the Stickerbox connection",
         "data": {
           "url": "Stickerbox address",
@@ -40,13 +66,19 @@
       "not_stickerbox": "Something answered at that address, but not Stickerbox (or a Stickerbox too old for this).",
       "invalid_url": "Not a valid address. Use the address you open Stickerbox with in the browser.",
       "ha_url_http": "Use Home Assistant's address on your network that starts with http (https isn't supported yet).",
-      "hand_over_failed": "Stickerbox didn't take the bridge key."
+      "hand_over_failed": "Stickerbox didn't take the bridge key.",
+      "ha_needs_http": "Home Assistant only answers https (ssl_certificate in its http settings). The Bluetooth bridge needs http for now.",
+      "app_not_found": "No running Stickerbox app found. Install it from the app store and start it, wait a moment, then submit again.",
+      "app_cannot_connect": "The Stickerbox app doesn't answer. Check that it is running, then submit again.",
+      "app_invalid_auth": "The Stickerbox app refused its own key. Restart the app, then submit again.",
+      "app_not_stickerbox": "The Stickerbox app answered with something unexpected. Restart the app, then submit again."
     },
     "abort": {
       "already_configured": "Stickerbox is already set up.",
       "single_instance_allowed": "Stickerbox is already set up.",
       "reauth_successful": "Stickerbox is connected again.",
-      "reconfigure_successful": "The Stickerbox connection was changed."
+      "reconfigure_successful": "The Stickerbox connection was changed.",
+      "invalid_discovery": "The Stickerbox app sent an address or key that can't be used. Restart the app."
     }
   },
   "options": {

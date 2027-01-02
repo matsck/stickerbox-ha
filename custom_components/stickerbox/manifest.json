@@ -1,6 +1,9 @@
 {
   "domain": "stickerbox",
   "name": "Stickerbox",
+  "after_dependencies": [
+    "hassio"
+  ],
   "codeowners": [
     "@matsck"
   ],
@@ -16,5 +19,5 @@
   "issue_tracker": "https://github.com/matsck/stickerbox-ha/issues",
   "requirements": [],
   "single_config_entry": true,
-  "version": "0.3.1"
+  "version": "0.4.1"
 }
