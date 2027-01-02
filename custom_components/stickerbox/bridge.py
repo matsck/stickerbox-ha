@@ -61,6 +61,9 @@ _LOGGER = logging.getLogger(__name__)
 MAX_LINKS = 4
 # Bridge websocket connections at once (supvan-cups opens one per link).
 MAX_BRIDGE_CONNECTIONS = 8
+# Connections that haven't shown the key yet, on top of those. One more
+# pushes out the oldest, so silent ones can't keep Stickerbox out.
+MAX_WAITING_CONNECTIONS = 8
 # Bytes per GATT write, like the vendor app; less if the link's MTU is smaller.
 MAX_PIECE = 128
 PIECE_GAP = 0.01
@@ -129,6 +132,7 @@ class Link:
         self.address = address
         self.client: BleakClientWithServiceCache | None = None
         self.write_char = None
+        self.ready = False  # the connect was answered with success
         self.lock = asyncio.Lock()
         self.closed = False
         self.task: asyncio.Task | None = None
@@ -145,9 +149,14 @@ class Link:
 
     @callback
     def on_disconnect(self, _client: Any) -> None:
-        if self.closed:
+        # Before there is a client, a connection attempt failed and the next
+        # one may work: do_connect looks at how it ended.
+        if self.closed or self.client is None:
             return
         _LOGGER.debug("%s disconnected", self.address)
+        if not self.ready:  # do_connect answers with an error
+            self.closed = True
+            return
         self.send_event({"disconnected": True})
         self.closed = True
         _links(self.hass).pop((self.connection, self.msg_id), None)
@@ -274,10 +283,12 @@ async def do_connect(hass: HomeAssistant, connection, msg: dict[str, Any]) -> No
         connection.send_error(msg_id, "connect_failed", f"Connecting to {address} failed: {err}")
         return
 
-    if link.closed:  # unsubscribed while connecting
-        await _disconnect(client, address)
-        return
     link.client = client
+    if link.closed or not client.is_connected:
+        link.unsubscribe()
+        connection.subscriptions.pop(msg_id, None)
+        connection.send_error(msg_id, "connect_failed", f"{address} disconnected right after connecting")
+        return
 
     chosen = None
     for spec in wanted:
@@ -304,8 +315,12 @@ async def do_connect(hass: HomeAssistant, connection, msg: dict[str, Any]) -> No
         connection.send_error(msg_id, "connect_failed", f"Notifications from {address} failed: {err}")
         return
     if link.closed:
+        link.unsubscribe()
+        connection.subscriptions.pop(msg_id, None)
+        connection.send_error(msg_id, "connect_failed", f"{address} disconnected right after connecting")
         return
     link.write_char = write
+    link.ready = True
     took = time.monotonic() - started
     (_LOGGER.warning if took > 10 else _LOGGER.debug)(
         "Linked to %s in %.1f s (service %s, mtu %s)", address, took, service_uuid, client.mtu_size
@@ -420,12 +435,15 @@ _SCHEMAS = {
 }
 
 
-def _expected_key(hass: HomeAssistant) -> str | None:
+def _check_key(hass: HomeAssistant, given: Any) -> tuple[bool, bool]:
+    """(right key, its integration entry is loaded)."""
+    if not isinstance(given, str):
+        return False, False
     for entry in hass.config_entries.async_entries(DOMAIN):
         key = entry.data.get(CONF_BRIDGE_KEY)
-        if key and entry.state is ConfigEntryState.LOADED:
-            return key
-    return None
+        if key and hmac.compare_digest(given.encode("utf-8", "surrogatepass"), key.encode()):
+            return True, entry.state is ConfigEntryState.LOADED
+    return False, False
 
 
 class BridgeView(HomeAssistantView):
@@ -437,7 +455,8 @@ class BridgeView(HomeAssistantView):
 
     def __init__(self, hass: HomeAssistant) -> None:
         self.hass = hass
-        self.open = 0
+        self.open = 0  # logged in
+        self.waiting: dict[web.WebSocketResponse, web.Request] = {}  # not yet, oldest first
 
     async def get(self, request: web.Request) -> web.StreamResponse:
         from homeassistant.components.http.ban import process_success_login, process_wrong_login
@@ -447,7 +466,13 @@ class BridgeView(HomeAssistantView):
             return web.Response(status=503, text="too many bridge connections")
         ws = web.WebSocketResponse(max_msg_size=16 * 1024, timeout=2)
         await ws.prepare(request)
-        self.open += 1
+        if len(self.waiting) >= MAX_WAITING_CONNECTIONS:
+            oldest = next(iter(self.waiting))
+            transport = self.waiting.pop(oldest).transport
+            if transport is not None:
+                transport.abort()
+        self.waiting[ws] = request
+        logged_in = False
         conn = BridgeConnection(ws)
         sender = hass.async_create_background_task(_send_loop(conn), f"{DOMAIN} bridge sender")
         tasks: set[asyncio.Task] = set()
@@ -457,17 +482,21 @@ class BridgeView(HomeAssistantView):
                 first = await ws.receive_json(timeout=AUTH_TIMEOUT)
             except (TimeoutError, ValueError, TypeError):
                 first = None
-            given = first.get("bridge_key") if isinstance(first, dict) else None
-            expected = _expected_key(hass)
-            if (
-                not isinstance(given, str)
-                or expected is None
-                or first.get("type") != "auth"
-                or not hmac.compare_digest(given.encode(), expected.encode())
-            ):
+            if self.waiting.pop(ws, None) is None:
+                return ws  # pushed out by newer connections
+            auth = isinstance(first, dict) and first.get("type") == "auth"
+            right, loaded = _check_key(hass, first.get("bridge_key") if auth else None)
+            if not right:
                 await process_wrong_login(request)
                 await ws.send_json({"type": "auth_invalid", "message": "wrong bridge key"})
                 return ws
+            if not loaded:
+                # Refused, but not a failed login: Home Assistant would ban
+                # Stickerbox's address for the right key.
+                await ws.send_json({"type": "auth_invalid", "message": "the integration isn't loaded"})
+                return ws
+            logged_in = True
+            self.open += 1
             process_success_login(request)
             await ws.send_json({"type": "auth_ok"})
             while True:
@@ -513,6 +542,11 @@ class BridgeView(HomeAssistantView):
                 tasks.add(task)
                 task.add_done_callback(tasks.discard)
         finally:
+            # First, before any await: Home Assistant cancels this handler
+            # once the client is gone, and then the rest may not run.
+            self.waiting.pop(ws, None)
+            if logged_in:
+                self.open -= 1
             conn.close_all()
             for task in tasks:
                 task.cancel()
@@ -523,7 +557,6 @@ class BridgeView(HomeAssistantView):
             await asyncio.gather(sender, return_exceptions=True)
             if not ws.closed:
                 await ws.close()
-            self.open -= 1
         return ws
 
 

@@ -121,9 +121,11 @@ access to Home Assistant, the bridge key doesn't.
 - Handing the key to Stickerbox is off by default and needs your
   confirmation, with a warning. The options replace the key (the old one
   stops working at once) or turn the bridge off (Stickerbox forgets the key,
-  the bridge gets a new one).
+  the bridge gets a new one). Deleting the integration makes Stickerbox
+  forget the key too, if it can be reached.
 - Wrong keys count as failed logins: Home Assistant shows its "Login attempt
-  failed" notification, and bans the address if its IP ban is on.
+  failed" notification, and bans the address if its IP ban is on. The right
+  key while the integration isn't loaded is refused, but doesn't count.
 - A link can only be used by the connection that opened it, at most four
   links exist at once and one per printer, and a connection that goes quiet
   for 2 minutes is closed. All input is checked (addresses, UUIDs, hex data

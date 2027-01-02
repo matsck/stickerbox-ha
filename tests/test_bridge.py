@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import asyncio
+from unittest.mock import patch
 
 from bleak.exc import BleakError
+import pytest
 
 from .conftest import ADDRESS, E0FF, SERVICES, FakePrinter
 
@@ -182,6 +184,49 @@ async def test_printer_dropping_out_is_reported(hass, setup_stickerbox, hass_ws_
     # And it can be linked again afterwards.
     _, msg = await connect(ws)
     assert msg["success"]
+
+
+async def test_drop_during_connect_then_success(hass, setup_stickerbox, hass_ws_client, printer) -> None:
+    """The first attempt drops, the connector's second one works: that link is used."""
+
+    async def establish(client_class, device, name, disconnected_callback=None, **kwargs):
+        printer.disconnected_callback = disconnected_callback
+        printer.drop()
+        printer.disconnected = False
+        return printer
+
+    ws = await hass_ws_client(hass)
+    with patch("custom_components.stickerbox.bridge.establish_connection", side_effect=establish):
+        link, msg = await connect(ws)
+    assert msg["success"]
+    assert printer.disconnect_calls == 0
+    await ws.send_json_auto_id({"type": "stickerbox/write", "link": link, "data": "00"})
+    assert (await ws.receive_json())["success"]
+
+
+@pytest.mark.parametrize("when", ["connected", "notify"])
+async def test_drop_right_after_connecting_is_answered(hass, setup_stickerbox, hass_ws_client, printer, when) -> None:
+    """Stickerbox gets an error at once instead of waiting for an answer."""
+
+    async def establish(client_class, device, name, disconnected_callback=None, **kwargs):
+        printer.disconnected_callback = disconnected_callback
+        printer.disconnected = False
+        if when == "connected":
+            printer.drop()
+        return printer
+
+    async def notify_drops(char, callback):
+        printer.drop()
+
+    ws = await hass_ws_client(hass)
+    with (
+        patch("custom_components.stickerbox.bridge.establish_connection", side_effect=establish),
+        patch.object(printer, "start_notify", notify_drops if when == "notify" else printer.start_notify),
+    ):
+        _, msg = await connect(ws)
+    assert msg["error"]["code"] == "connect_failed"
+    _, msg = await connect(ws)
+    assert msg["success"], "and the printer can be linked again"
 
 
 async def test_connect_errors(hass, setup_stickerbox, hass_ws_client, ble_world, printer) -> None:

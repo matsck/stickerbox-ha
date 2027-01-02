@@ -7,6 +7,7 @@ and print queue (coordinator.py polls its API, api.py).
 
 from __future__ import annotations
 
+import logging
 import secrets
 
 from homeassistant.config_entries import ConfigEntry, ConfigEntryState
@@ -18,10 +19,12 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.typing import ConfigType
 
 from . import bridge
-from .api import StickerboxClient
-from .const import BRIDGE_KEY_PREFIX, CONF_API_KEY, CONF_BRIDGE_KEY, CONF_URL, DOMAIN
+from .api import StickerboxClient, StickerboxError
+from .const import BRIDGE_KEY_PREFIX, CONF_API_KEY, CONF_BRIDGE_KEY, CONF_HANDED_OVER, CONF_URL, DOMAIN
 from .coordinator import StickerboxCoordinator
 from .entity import printer_identifier, server_device, server_identifier
+
+_LOGGER = logging.getLogger(__name__)
 
 PLATFORMS = [Platform.BINARY_SENSOR, Platform.BUTTON, Platform.SENSOR, Platform.SWITCH]
 
@@ -77,6 +80,28 @@ async def async_unload_entry(hass: HomeAssistant, entry: StickerboxConfigEntry) 
     """Unload a config entry. The bridge then refuses its key until the
     entry is loaded again; open links end with their connections."""
     return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+
+
+async def async_remove_entry(hass: HomeAssistant, entry: StickerboxConfigEntry) -> None:
+    """The integration is deleted: have Stickerbox forget the bridge key it
+    was given, which opens nothing any more."""
+    if not entry.data.get(CONF_HANDED_OVER):
+        return
+    client = StickerboxClient(
+        async_get_clientsession(hass), entry.data[CONF_URL], entry.data[CONF_API_KEY]
+    )
+    try:
+        st = await client.bridge_status()
+        # Not when it was set up anew by hand since, or on the server itself.
+        if st.get("configured") and st.get("source") != "env" and st.get("set_by") != "settings":
+            await client.remove_bridge()
+    except StickerboxError as err:
+        _LOGGER.warning(
+            "Couldn't tell Stickerbox at %s that the integration was removed (%s). To stop it from "
+            "trying Home Assistant, turn that off in Stickerbox: Settings → Home Assistant",
+            entry.data[CONF_URL],
+            str(err) or type(err).__name__,
+        )
 
 
 async def async_remove_config_entry_device(

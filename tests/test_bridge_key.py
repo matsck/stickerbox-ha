@@ -35,7 +35,7 @@ async def open_bridge(client, key=BRIDGE_KEY):
 
 async def test_wrong_keys_are_refused_and_counted(hass: HomeAssistant, setup_stickerbox, hass_client_no_auth, wrong_logins) -> None:
     client = await hass_client_no_auth()
-    for bad in (BRIDGE_KEY[:-1] + "x", "", BRIDGE_KEY + "x", None, 5, "eyJ-a-home-assistant-token"):
+    for bad in (BRIDGE_KEY[:-1] + "x", "", BRIDGE_KEY + "x", None, 5, "eyJ-a-home-assistant-token", "\ud800"):
         ws = await client.ws_connect(PATH)
         await ws.receive_json()
         await ws.send_json({"type": "auth", "bridge_key": bad})
@@ -47,7 +47,7 @@ async def test_wrong_keys_are_refused_and_counted(hass: HomeAssistant, setup_sti
     await ws.receive_json()
     await ws.send_json({"type": "auth", "access_token": BRIDGE_KEY})
     assert (await ws.receive_json())["type"] == "auth_invalid"
-    assert wrong_logins.await_count == 7, "each counts as a failed login (Home Assistant's IP ban)"
+    assert wrong_logins.await_count == 8, "each counts as a failed login (Home Assistant's IP ban)"
     from homeassistant.components import persistent_notification
 
     notes = persistent_notification._async_get_or_create_notifications(hass)
@@ -145,7 +145,40 @@ async def test_key_refused_while_the_integration_is_unloaded(hass, setup_sticker
     await hass.config_entries.async_unload(setup_stickerbox.entry_id)
     _, answer = await open_bridge(client)
     assert answer["type"] == "auth_invalid"
+    assert wrong_logins.await_count == 0, "the right key is no failed login (it could ban Stickerbox)"
+    _, answer = await open_bridge(client, BRIDGE_KEY[:-1] + "x")
+    assert answer["type"] == "auth_invalid"
+    assert wrong_logins.await_count == 1, "a wrong one still is"
     await hass.config_entries.async_setup(setup_stickerbox.entry_id)
+    _, answer = await open_bridge(client)
+    assert answer == {"type": "auth_ok"}
+
+
+async def test_silent_connections_cant_keep_stickerbox_out(hass, setup_stickerbox, hass_client_no_auth, wrong_logins) -> None:
+    client = await hass_client_no_auth()
+    silent = [await client.ws_connect(PATH) for _ in range(20)]
+    ws, answer = await open_bridge(client)
+    assert answer == {"type": "auth_ok"}
+    # The oldest were dropped for the newer ones, and the one logged in stays.
+    await silent[0].receive_json()  # auth_required
+    assert (await asyncio.wait_for(silent[0].receive(), 3)).type.name in ("CLOSE", "CLOSED", "CLOSING", "ERROR")
+    more = [await client.ws_connect(PATH) for _ in range(10)]
+    await ws.send_json({"id": 1, "type": "stickerbox/printers"})
+    assert (await ws.receive_json())["success"]
+    assert wrong_logins.await_count == 0
+    for conn in [*silent, *more]:
+        await conn.close()
+
+
+async def test_at_most_eight_logged_in_connections(hass, setup_stickerbox, hass_client_no_auth, wrong_logins) -> None:
+    client = await hass_client_no_auth()
+    conns = [(await open_bridge(client))[0] for _ in range(8)]
+    assert (await client.get(PATH)).status == 503
+    await conns[0].close()
+    for _ in range(30):  # the server lets go of it a moment later
+        if (await client.get(PATH)).status != 503:
+            break
+        await asyncio.sleep(0.1)
     _, answer = await open_bridge(client)
     assert answer == {"type": "auth_ok"}
 

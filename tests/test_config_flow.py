@@ -187,3 +187,40 @@ async def test_options_hand_over_later(hass, setup_stickerbox, stickerbox) -> No
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert stickerbox.set_bridge.call_args.args == ("http://ha:8123", BRIDGE_KEY, "ha")
     assert setup_stickerbox.data["handed_over"] is True
+
+
+REMOVE_CLIENT = "custom_components.stickerbox.StickerboxClient"
+
+
+@pytest.mark.parametrize(
+    ("handed_over", "bridge", "removed"),
+    [
+        (True, {}, True),
+        (False, {}, False),
+        (True, {"configured": False}, False),
+        (True, {"source": "env"}, False),
+        (True, {"set_by": "settings"}, False),
+    ],
+)
+async def test_deleting_the_integration_tells_stickerbox(
+    hass, setup_stickerbox, stickerbox, handed_over, bridge, removed
+) -> None:
+    hass.config_entries.async_update_entry(setup_stickerbox, data={**setup_stickerbox.data, "handed_over": handed_over})
+    stickerbox.bridge_status.return_value = {
+        **stickerbox.bridge_status.return_value, "set_by": "integration", **bridge
+    }
+    with patch(REMOVE_CLIENT, return_value=stickerbox):
+        await hass.config_entries.async_remove(setup_stickerbox.entry_id)
+        await hass.async_block_till_done()
+    assert stickerbox.remove_bridge.await_count == (1 if removed else 0)
+    assert not hass.config_entries.async_entries("stickerbox")
+
+
+async def test_deleting_works_while_stickerbox_is_away(hass, setup_stickerbox, stickerbox, caplog) -> None:
+    hass.config_entries.async_update_entry(setup_stickerbox, data={**setup_stickerbox.data, "handed_over": True})
+    stickerbox.bridge_status.side_effect = CannotConnect("no route")
+    with patch(REMOVE_CLIENT, return_value=stickerbox):
+        await hass.config_entries.async_remove(setup_stickerbox.entry_id)
+        await hass.async_block_till_done()
+    assert not hass.config_entries.async_entries("stickerbox")
+    assert "Couldn't tell Stickerbox" in caplog.text

@@ -88,6 +88,10 @@ class FakePrinter:
         self.drop_next = 0
         self.extra_notify: bytes | None = None
 
+    @property
+    def is_connected(self) -> bool:
+        return not self.disconnected
+
     async def start_notify(self, char, callback) -> None:
         assert char.uuid == FFE1
         self.notify_cb = callback
