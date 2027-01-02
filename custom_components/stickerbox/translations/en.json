@@ -102,5 +102,103 @@
         "both": "Stickerbox's own Bluetooth first, then Home Assistant"
       }
     }
+  },
+  "entity": {
+    "binary_sensor": {
+      "online": {
+        "name": "Online"
+      },
+      "problem": {
+        "name": "Problem",
+        "state_attributes": {
+          "reasons": {
+            "name": "Reasons"
+          }
+        }
+      }
+    },
+    "sensor": {
+      "roll": {
+        "name": "Roll",
+        "state_attributes": {
+          "confirmed_by_hand": {
+            "name": "Confirmed by hand"
+          },
+          "gap_mm": {
+            "name": "Gap (mm)"
+          },
+          "product": {
+            "name": "Product number"
+          }
+        }
+      },
+      "labels_left": {
+        "name": "Labels left",
+        "unit_of_measurement": "labels"
+      },
+      "battery": {
+        "name": "Battery",
+        "state": {
+          "ok": "OK",
+          "low": "Low",
+          "usb": "USB power"
+        }
+      },
+      "last_checked": {
+        "name": "Last checked"
+      },
+      "queued_prints": {
+        "name": "Queued prints",
+        "unit_of_measurement": "prints"
+      },
+      "queued_labels": {
+        "name": "Queued labels",
+        "unit_of_measurement": "labels"
+      },
+      "current_print": {
+        "name": "Current print",
+        "state_attributes": {
+          "id": {
+            "name": "ID"
+          },
+          "status": {
+            "name": "Status"
+          },
+          "message": {
+            "name": "Message"
+          },
+          "labels": {
+            "name": "Labels"
+          },
+          "printers": {
+            "name": "Printers"
+          }
+        }
+      }
+    },
+    "switch": {
+      "pause_queue": {
+        "name": "Pause queue"
+      }
+    },
+    "button": {
+      "cancel_current": {
+        "name": "Cancel current print"
+      },
+      "cancel_all": {
+        "name": "Cancel all prints"
+      },
+      "clear_finished": {
+        "name": "Clear finished prints"
+      }
+    }
+  },
+  "exceptions": {
+    "nothing_printing": {
+      "message": "Nothing is printing right now."
+    },
+    "action_failed": {
+      "message": "Stickerbox couldn't do that: {error}"
+    }
   }
 }

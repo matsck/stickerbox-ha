@@ -15,7 +15,7 @@ if _OURS not in custom_components.__path__:
 import asyncio
 import time
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 import pytest
 from bleak.exc import BleakError
@@ -198,8 +198,58 @@ ENTRY_DATA = {
 }
 
 
+PRINT_ID = "a" * 32
+
+
+def queued(print_id: str, name: str, state: str = "queued", **extra) -> dict:
+    """A print as Stickerbox's GET /api/queue lists it."""
+    return {"id": print_id, "name": name, "state": state, "labels": 5, "message": "", "on": [], **extra}
+
+
+def t50(**extra) -> dict:
+    """A printer as Stickerbox's GET /api/status lists it."""
+    return {
+        "name": "t50_1", "label": "Workshop", "model": "Katasymbol T50M Pro", "online": True, "attention": [],
+        "size": "40x30", "size_source": "roll",
+        "details": {"remaining": 180, "battery": "ok", "firmware": 12, "roll": {"gap_mm": 2, "product": 77}},
+        **extra,
+    }
+
+
+@pytest.fixture(autouse=True)
+def api():
+    """The Stickerbox the integration polls: one printer, an empty queue.
+    Tests change `api.printers` and `api.pending`."""
+    fake = AsyncMock()
+    fake.printers, fake.pending, fake.paused = [t50()], [], False
+
+    async def status():
+        return {
+            "online": True,
+            "printers": fake.printers,
+            "queue": {"pending": len(fake.pending), "labels": sum(i["labels"] for i in fake.pending),
+                      "paused": fake.paused},
+        }
+
+    async def queue():
+        return {"paused": fake.paused, "pending": list(fake.pending), "finished": [], "others": []}
+
+    async def set_queue_paused(paused):
+        fake.paused = paused
+
+    async def cancel_print(print_id):
+        fake.pending = [i for i in fake.pending if i["id"] != print_id]
+
+    fake.status.side_effect = status
+    fake.queue.side_effect = queue
+    fake.set_queue_paused.side_effect = set_queue_paused
+    fake.cancel_print.side_effect = cancel_print
+    with patch("custom_components.stickerbox.StickerboxClient", return_value=fake):
+        yield fake
+
+
 @pytest.fixture
-async def setup_stickerbox(hass: HomeAssistant, mock_bluetooth, ble_world):
+async def setup_stickerbox(hass: HomeAssistant, mock_bluetooth, ble_world, api):
     """The integration set up with one config entry."""
     entry = MockConfigEntry(domain="stickerbox", data=dict(ENTRY_DATA), unique_id="stickerbox", version=2)
     entry.add_to_hass(hass)

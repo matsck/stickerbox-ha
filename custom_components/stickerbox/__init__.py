@@ -1,28 +1,33 @@
 """Stickerbox: label printing from Home Assistant.
 
 Sets up the Bluetooth bridge (bridge.py), which lets Stickerbox reach its
-printer through Home Assistant's Bluetooth, and talks to Stickerbox's API
-(api.py).
+printer through Home Assistant's Bluetooth, and shows Stickerbox's printers
+and print queue (coordinator.py polls its API, api.py).
 """
 
 from __future__ import annotations
 
 import secrets
 
-from homeassistant.config_entries import ConfigEntry
+from homeassistant.config_entries import ConfigEntry, ConfigEntryState
+from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed
-from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers import config_validation as cv, device_registry as dr
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.typing import ConfigType
 
 from . import bridge
 from .api import StickerboxClient
 from .const import BRIDGE_KEY_PREFIX, CONF_API_KEY, CONF_BRIDGE_KEY, CONF_URL, DOMAIN
+from .coordinator import StickerboxCoordinator
+from .entity import printer_identifier, server_device, server_identifier
+
+PLATFORMS = [Platform.BINARY_SENSOR, Platform.BUTTON, Platform.SENSOR, Platform.SWITCH]
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
-type StickerboxConfigEntry = ConfigEntry[StickerboxClient]
+type StickerboxConfigEntry = ConfigEntry[StickerboxCoordinator]
 
 
 def new_bridge_key() -> str:
@@ -55,13 +60,32 @@ async def async_setup_entry(hass: HomeAssistant, entry: StickerboxConfigEntry) -
     bridge.async_register(hass)
     if not entry.data.get(CONF_URL) or not entry.data.get(CONF_API_KEY):
         raise ConfigEntryAuthFailed("Stickerbox's address and key are needed")
-    entry.runtime_data = StickerboxClient(
+    client = StickerboxClient(
         async_get_clientsession(hass), entry.data[CONF_URL], entry.data[CONF_API_KEY]
     )
+    entry.runtime_data = coordinator = StickerboxCoordinator(hass, entry, client)
+    # Not async_config_entry_first_refresh: that fails the setup when
+    # Stickerbox is away, and the bridge needs the entry loaded.
+    await coordinator.async_refresh()
+    # Before the printers' devices, which point to it.
+    dr.async_get(hass).async_get_or_create(config_entry_id=entry.entry_id, **server_device(entry))
+    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     return True
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: StickerboxConfigEntry) -> bool:
     """Unload a config entry. The bridge then refuses its key until the
     entry is loaded again; open links end with their connections."""
-    return True
+    return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+
+
+async def async_remove_config_entry_device(
+    hass: HomeAssistant, entry: StickerboxConfigEntry, device: dr.DeviceEntry
+) -> bool:
+    """Let printers be deleted that Stickerbox no longer lists."""
+    if entry.state is not ConfigEntryState.LOADED or not entry.runtime_data.last_update_success:
+        return False      # can't tell now
+    present = {server_identifier(entry)} | {
+        printer_identifier(entry, name) for name in entry.runtime_data.data.printers
+    }
+    return not device.identifiers & present

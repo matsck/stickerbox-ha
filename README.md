@@ -12,13 +12,52 @@
 Home Assistant integration for [Stickerbox](https://github.com/matsck/stickerbox),
 the self-hosted label printing server for Supvan / Katasymbol T50 printers.
 
-**Status: early and experimental.** Right now it does one thing: it lets
-Stickerbox reach its printer through Home Assistant's Bluetooth. The printer
-then only has to be in range of an ESPHome Bluetooth proxy (or of Home
-Assistant's own adapter), not of the Stickerbox machine. Sensors and print
-actions are planned.
+**Status: early and experimental.** It does two things:
 
-## How it works
+- **Shows your printers and the print queue** in Home Assistant, with
+  controls to pause the queue and cancel prints.
+- **Lets Stickerbox print through Home Assistant's Bluetooth** (optional).
+  The printer then only has to be in range of an ESPHome Bluetooth proxy (or
+  of Home Assistant's own adapter), not of the Stickerbox machine.
+
+Print actions (templates, text, images) are planned.
+
+## Sensors and controls
+
+Each printer is its own device:
+
+| Entity | Shows |
+| --- | --- |
+| Online | Whether the printer can be reached; *unknown* when it hasn't been checked for 2½ minutes |
+| Problem | On when it needs attention: lid open, out of labels, printhead cooling down. The `reasons` attribute says which |
+| Roll | Size of the roll in the printer, e.g. `40 × 30 mm` |
+| Labels left | Labels left on the roll, as the roll's tag counts them |
+| Battery | `OK`, `Low` or `USB power`. The printer doesn't report a percentage |
+| Last checked | When the values above were read |
+
+The **Stickerbox** device has the print queue:
+
+| Entity | Does |
+| --- | --- |
+| Queued prints, Queued labels | What is printing or waiting |
+| Current print | Name of the print that is coming out; its status, message and labels are attributes |
+| Pause queue (switch) | On: nothing new goes to the printer. What is printing finishes |
+| Cancel current print (button) | Cancels the print that is coming out |
+| Cancel all prints (button) | Cancels everything printing or waiting |
+| Clear finished prints (button) | Empties Stickerbox's list of finished prints. They can't be reprinted from there afterwards |
+
+**Printing through Home Assistant's Bluetooth:** Stickerbox then checks the
+printer only around prints, to keep the proxy's connection free. So *Online*
+is *unknown* in between, and the other values are from the last print (see
+*Last checked*).
+
+Home Assistant asks Stickerbox every 10 seconds, and every 3 seconds while
+prints are in the queue. Jobs that other computers send straight to the
+printer aren't part of Stickerbox's queue, so they aren't shown or cancelled
+here. If a roll or label count is missing, the roll has no readable tag or
+the printer hasn't been reached yet.
+
+## How the Bluetooth bridge works
 
 The integration makes a **bridge key** and offers a small printer bridge in
 Home Assistant (`/api/stickerbox/bridge`). Stickerbox's printer service
@@ -32,7 +71,8 @@ leaves them free in between.
 
 ## Install
 
-You need Stickerbox 1.3 or newer (Settings → Home Assistant in Stickerbox).
+The Bluetooth bridge needs Stickerbox 1.3 or newer (Settings → Home
+Assistant in Stickerbox); the sensors and controls also work with 1.2.
 
 1. In Stickerbox: Settings → Access → Keys for programs → create a key.
 2. In HACS: the *Open in HACS* button above (or *Custom repositories* → add
@@ -71,7 +111,9 @@ access to Home Assistant, the bridge key doesn't.
   looked into
 - Automated tests against Home Assistant 2026.2 and 2026.10, including
   end-to-end tests with Stickerbox's printer service (bridge key and access
-  token) and a simulated printer
+  token) and a simulated printer. The sensors and queue controls are tested
+  against the real Stickerbox server with a simulated printer, and haven't
+  run on real hardware yet
 
 ## Security
 

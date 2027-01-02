@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import asyncio
+import re
 from typing import Any
 
 import aiohttp
 
 TIMEOUT = aiohttp.ClientTimeout(total=15)
 MAX_BODY = 1 << 20
+_PRINT_ID = re.compile(r"^[0-9a-f]{1,64}\Z")
 
 
 class StickerboxError(Exception):
@@ -66,6 +68,23 @@ class StickerboxClient:
         if not isinstance(data, dict) or "queue" not in data or "online" not in data:
             raise NotStickerbox("no Stickerbox status")
         return data
+
+    async def queue(self) -> dict[str, Any]:
+        data = await self._request("GET", "/api/queue")
+        if not isinstance(data, dict):
+            raise NotStickerbox("no print queue")
+        return data
+
+    async def set_queue_paused(self, paused: bool) -> None:
+        await self._request("PUT", "/api/queue-paused", {"paused": paused})
+
+    async def cancel_print(self, print_id: str) -> None:
+        if not _PRINT_ID.match(print_id):
+            raise NotStickerbox("odd print id")
+        await self._request("POST", f"/api/queue/{print_id}/cancel")
+
+    async def clear_finished(self) -> None:
+        await self._request("POST", "/api/queue-clear")
 
     async def bridge_status(self) -> dict[str, Any]:
         data = await self._request("GET", "/api/homeassistant")
