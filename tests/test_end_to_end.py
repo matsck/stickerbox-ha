@@ -203,7 +203,7 @@ async def test_printer_service_prints_and_lets_go(
         proc.terminate()
         await proc.wait()
         log.close()
-        print(open(log_path).read()[-4000:])
+        print(open(log_path).read()[-40000:])
 
 
 @pytest.mark.skipif(not (SUP and APP), reason="SUPVAN_BIN or STICKERBOX_APP not set")
@@ -273,4 +273,129 @@ async def test_printer_off_at_start_prints_once_it_is_on(
         proc.terminate()
         await proc.wait()
         log.close()
-        print(open(log_path).read()[-4000:])
+        print(open(log_path).read()[-40000:])
+
+
+@pytest.mark.skipif(not (SUP and APP), reason="SUPVAN_BIN or STICKERBOX_APP not set")
+async def test_printer_first_switched_on_after_the_start(
+    hass, setup_stickerbox, aiohttp_client, printer: FakePrinter, ble_world
+) -> None:
+    """As in the Home Assistant app: the service starts without a bridge, the
+    integration hands it over while the printer is off, then the printer is
+    switched on, off and on again. Nothing is restarted."""
+    sys.path.insert(0, APP)
+    import ipp  # noqa: PLC0415
+    import raster  # noqa: PLC0415
+
+    state = tempfile.mkdtemp(prefix="sb-ha-e2e-new-")
+    log_path = os.path.join(state, "supvan.log")
+    secret = "s" * 48
+    with open(os.path.join(state, "secret"), "w") as f:
+        f.write(secret)
+    env = {k: v for k, v in os.environ.items() if k != "SUPVAN_HA_URL"} | dict(
+        SUPVAN_TRANSPORT="ha",
+        SUPVAN_CONFIG_KEY_FILE=os.path.join(state, "secret"),
+        SUPVAN_HA_IDLE="2",
+        SUPVAN_HA_SETTLE="0",
+        SUPVAN_HOST="127.0.0.1",
+        SUPVAN_PORT="18751",
+        SUPVAN_INFO_PORT="18752",
+        XDG_STATE_HOME=state,
+        IPP_PRINTER_APP_POLL_SECS="1",
+        IPP_PRINTER_APP_RETRY_MS="300",
+        RUST_LOG="info",
+    )
+    url = await ha_url(hass, aiohttp_client)
+    everything = list(ble_world.seen)
+
+    def power(on: bool) -> None:
+        if on:
+            ble_world.seen[:] = everything
+            ble_world.reachable.add(ADDRESS)
+        else:
+            ble_world.seen[:] = [s for s in everything if s.address.upper() != ADDRESS]
+            ble_world.reachable.discard(ADDRESS)
+            if not printer.disconnected:
+                printer.drop()
+
+    def registered():
+        names = re.findall(rb"/ipp/print/([a-z0-9_]+)", _get("http://127.0.0.1:18751/"))
+        return next((n.decode() for n in names if b"2603097351" in n), None)
+
+    def hand_over():
+        req = urllib.request.Request(
+            "http://127.0.0.1:18752/ha-bridge", method="PUT",
+            data=json.dumps({"url": url, "key": BRIDGE_KEY, "transport": "ha", "set_by": "integration"}).encode(),
+            headers={"Authorization": f"Bearer {secret}", "Content-Type": "application/json"},
+        )
+        urllib.request.urlopen(req, timeout=5).read()
+
+    async def prints(name: str) -> None:
+        loop = asyncio.get_running_loop()
+        job = await loop.run_in_executor(None, ipp.print_job, uri, doc, name)
+        await _until(lambda: ipp.get_job(uri, job).get("state") == "completed", 60, f"{name} to print")
+
+    def offline() -> bool:
+        attrs = ipp.get_printer_attributes(uri, ["printer-state-reasons"])
+        return "offline-report" in attrs["printer-state-reasons"]
+
+    log = open(log_path, "w")
+    printer.disconnected = True
+    power(False)
+    proc = await asyncio.create_subprocess_exec(SUP, cwd=state, env=env, stdout=log, stderr=log)
+    try:
+        loop = asyncio.get_running_loop()
+        await _until(lambda: _get("http://127.0.0.1:18751/"), 20, "the service to start")
+        await loop.run_in_executor(None, hand_over)
+        await asyncio.sleep(1)
+        assert not registered()
+        power(True)
+        name = await _until(registered, 25, "the printer to be added")
+        uri = f"ipp://127.0.0.1:18751/ipp/print/{name}"
+        doc = raster.pwg_document([raster.test_pattern("40x30", 0)])
+        await prints("first")
+
+        # Off, a print waits for it, on again: it comes out by itself.
+        power(False)
+        job = await loop.run_in_executor(None, ipp.print_job, uri, doc, "while off")
+        await _until(offline, 20, "the print to be held")
+        power(True)
+        await _until(lambda: ipp.get_job(uri, job).get("state") == "completed", 60, "the held print")
+        assert not offline()
+        assert printer.labels == 2
+        # Off and on without a print in between.
+        power(False)
+        await asyncio.sleep(3)
+        power(True)
+        await prints("after another break")
+
+        # A print cancelled while the printer is off must not leave it "off".
+        power(False)
+        job = await loop.run_in_executor(None, ipp.print_job, uri, doc, "cancelled")
+        await _until(offline, 20, "the print to be held")
+        await loop.run_in_executor(None, ipp.cancel_job, uri, job)
+        power(True)
+        await _until(lambda: not offline(), 60, "the printer to be back after a cancel")
+        assert printer.labels == 3
+
+        # Switched off while nothing prints: shown as off, and back again.
+        await asyncio.sleep(3)
+        connects = ble_world.connects
+        power(False)
+        await _until(offline, 20, "the printer to be shown as off")
+        assert ble_world.connects == connects, "found out without connecting"
+        power(True)
+        await _until(lambda: not offline(), 20, "the printer to be shown as on")
+        assert proc.returncode is None, "never restarted"
+
+        # The registration is kept under the same name.
+        proc.terminate()
+        await proc.wait()
+        proc = await asyncio.create_subprocess_exec(SUP, cwd=state, env=env, stdout=log, stderr=log)
+        assert await _until(registered, 20, "the registration to come back") == name
+        assert len(set(re.findall(rb"/ipp/print/([a-z0-9_]+2603097351)", _get("http://127.0.0.1:18751/")))) == 1
+    finally:
+        proc.terminate()
+        await proc.wait()
+        log.close()
+        print(open(log_path).read()[-40000:])
